@@ -1,0 +1,19 @@
+check: recycle
+test_file: D:\a\spacehawk\spacehawk\feasibility-out\spacehawk-feas-recycle-8900-1798193170118192500\spacehawk-recycle-test-8900-1798193170118307500.txt
+test_file_bytes: 48
+elevated: yes
+bin_listed: yes
+bin_user_dirs: 1 (1 readable)
+bin_index_files_before: 0
+delete_elapsed_ms: 67
+file_removed: yes
+entry_search_ms: 0
+recycle_entry_found: yes
+index_path: D:\$Recycle.Bin\S-1-5-21-1326781838-1725453237-3268527573-500\$IS3XC1M.txt
+data_path: D:\$Recycle.Bin\S-1-5-21-1326781838-1725453237-3268527573-500\$RS3XC1M.txt
+recorded_size_bytes: 48
+note: the recycled test file is left in the Recycle Bin as evidence
+data_length_matches: yes
+data_content_matches: yes
+temp_dir_removed: yes
+RESULT: PASS

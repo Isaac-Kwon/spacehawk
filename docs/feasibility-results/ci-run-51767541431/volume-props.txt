@@ -1,0 +1,8 @@
+check: volume-props
+drive: C:
+capacity_bytes: 160939618304
+capacity_human: 149.8 GiB
+free_bytes: 28734525440
+free_human: 26.7 GiB
+query_time_us: 41085
+RESULT: PASS

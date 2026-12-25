@@ -1,0 +1,25 @@
+check: virtual_list
+control: repeater
+mode: auto
+rows_total: 1000000
+row_height: 32
+key_calls: 1000000
+rows_built: 111
+rows_built_initial: 23
+min_index_seen: 0
+max_index_seen: 999999
+ms_to_first_rows: 376
+scroll_middle_reached: yes
+scroll_middle_offset: 16000000
+scroll_middle_extent_height: 32000000
+scroll_end_reached: yes
+scroll_end_offset: 31999420
+scroll_end_extent_height: 32000000
+scroll_api: ElementRef<ScrollView>::request_scroll_to
+scroll_error: none
+note_listview: ListView only takes an eager list of DataItem; ListBox, GridView and TreeView are eager too; only ItemsRepeater has a virtual source
+note_keys: VirtualSource creates rows lazily but calls the key closure for every index at mount and whenever key_revision or len changes (O(n) time and memory), and compares all keys on every re-render of the owning component
+note_focus: ItemsRepeater rows can be focusable controls (here Button) with automation names
+note_selection: ItemsRepeater has no selection, no arrow-key navigation and no list semantics such as position in set; M2 would have to build them
+note_scroll: programmatic scrolling needs ScrollView; ScrollViewer has no scroll request
+RESULT: PASS

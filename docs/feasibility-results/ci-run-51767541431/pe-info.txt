@@ -1,0 +1,73 @@
+file: target\release\spacehawk.exe
+machine: x64 (0x8664)
+format: PE32+
+subsystem: windows-gui (2)
+DependentLoadFlags=0x0800
+import: user32.dll
+import: kernel32.dll
+import: ole32.dll
+import: shell32.dll
+import: api-ms-win-appmodel-runtime-l1-1-5.dll
+import: shlwapi.dll
+import: api-ms-win-shcore-stream-winrt-l1-1-0.dll
+import: api-ms-win-core-winrt-l1-1-0.dll
+import: oleaut32.dll
+import: api-ms-win-core-winrt-error-l1-1-0.dll
+import: bcryptprimitives.dll
+import: KERNEL32.dll
+import: ntdll.dll
+import: api-ms-win-core-synch-l1-2-0.dll
+file: target\release\hawk.exe
+machine: x64 (0x8664)
+format: PE32+
+subsystem: windows-console (3)
+DependentLoadFlags=0x0800
+import: kernel32.dll
+import: ole32.dll
+import: api-ms-win-core-winrt-l1-1-0.dll
+import: oleaut32.dll
+import: KERNEL32.dll
+import: ntdll.dll
+import: api-ms-win-core-synch-l1-2-0.dll
+file: target\release\examples\feas_virtual_list.exe
+machine: x64 (0x8664)
+format: PE32+
+subsystem: windows-console (3)
+DependentLoadFlags=0x0800
+import: user32.dll
+import: kernel32.dll
+import: ole32.dll
+import: shell32.dll
+import: api-ms-win-appmodel-runtime-l1-1-5.dll
+import: shlwapi.dll
+import: api-ms-win-shcore-stream-winrt-l1-1-0.dll
+import: api-ms-win-core-winrt-l1-1-0.dll
+import: oleaut32.dll
+import: api-ms-win-core-winrt-error-l1-1-0.dll
+import: bcryptprimitives.dll
+import: KERNEL32.dll
+import: ntdll.dll
+import: api-ms-win-core-synch-l1-2-0.dll
+file: target\release\examples\feas_bitmap_4k.exe
+machine: x64 (0x8664)
+format: PE32+
+subsystem: windows-console (3)
+DependentLoadFlags=0x0800
+import: d3d11.dll
+import: d2d1.dll
+import: dwrite.dll
+import: kernel32.dll
+import: user32.dll
+import: ole32.dll
+import: shell32.dll
+import: api-ms-win-appmodel-runtime-l1-1-5.dll
+import: shlwapi.dll
+import: api-ms-win-shcore-stream-winrt-l1-1-0.dll
+import: api-ms-win-core-winrt-l1-1-0.dll
+import: oleaut32.dll
+import: api-ms-win-core-winrt-error-l1-1-0.dll
+import: bcryptprimitives.dll
+import: KERNEL32.dll
+import: ntdll.dll
+import: api-ms-win-core-synch-l1-2-0.dll
+pe-info: OK (4 files)

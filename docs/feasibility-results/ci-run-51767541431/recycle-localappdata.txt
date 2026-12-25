@@ -1,0 +1,17 @@
+check: recycle
+test_file: C:\Users\runneradmin\AppData\Local\spacehawk-feas-recycle-8540-1798193177002271600\spacehawk-recycle-test-8540-1798193177002502800.txt
+test_file_bytes: 48
+elevated: yes
+bin_listed: yes
+bin_user_dirs: 3 (3 readable)
+bin_index_files_before: 2
+delete_elapsed_ms: 74
+file_removed: yes
+entry_search_ms: 3024
+recycle_entry_found: no
+bin_index_files_after: 2
+bin_index_files_parsed: 2
+bin_newest_1: filetime 134426667697740000 C:\Users\runneradmin\spacehawk-feas-recycle-2420-1798193169712722700\spacehawk-recycle-test-2420-1798193169713020900.txt
+bin_newest_2: filetime 134426667694310000 C:\Users\runneradmin\spacehawk-feas-recycle-2036-1798193169370641000\spacehawk-recycle-test-2036-1798193169370875200.txt
+temp_dir_removed: yes
+RESULT: FAIL deleted but not found in the Recycle Bin (possible permanent deletion)

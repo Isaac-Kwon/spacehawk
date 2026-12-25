@@ -1,0 +1,28 @@
+check: feas_bitmap_4k
+bitmap_width: 3840
+bitmap_height: 2160
+buffer_bytes: 33177600
+ms_fill_buffer: 20.578
+ms_create_bitmap: 11.851
+draws: 121
+frames_presented: 121
+us_draw_avg: 108
+us_draw_max: 11861
+device_recreations: 0
+canvas_width: 1028.0
+canvas_height: 720.0
+canvas_scale: 1.00
+pointer_events: 5
+pointer_first: 16.0,33.0
+pointer_last: 136.0,33.0
+pointer_last_bitmap_px: 508,99
+pointer_last_cell: 3,0 (index 3)
+note_renderer: hardware
+note_bitmap_reuse: created 1 time(s) for 121 draw(s); kept across frames and resizes, uploaded again only for a new device
+note_device_changed: DrawContext::device_changed is also true after a resize, so it does not by itself mean that the device was lost
+note_pixel_format: create_bitmap takes tightly packed premultiplied BGRA
+note_max_bitmap_size: windows-canvas has no query for it; only the size above was tried
+note_scaling: draw_bitmap interpolates linearly, so 1 pixel lines fade when shrunk; render the treemap at canvas size times canvas_scale to get 1:1 pixels
+note_draw_time: us_draw_* is CPU time inside the draw callback, without GPU work or present; the first frame includes the bitmap upload
+note_pointer: positions are DIPs relative to the element, bitmap pixel = position / canvas size * bitmap size
+RESULT: PASS
