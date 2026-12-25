@@ -273,7 +273,7 @@ fn empty_folders_are_looked_for_only_in_a_complete_tree() {
 
     state.cleanup.finding_empty = true;
     state.handle(Action::WorkerPanicked(Work::Lists, "test".to_string()));
-    assert!(!state.cleanup.finding_empty);
+    assert!(!state.cleanup.finding_empty && state.cleanup.empty_failed);
 }
 
 #[test]

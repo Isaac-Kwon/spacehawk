@@ -94,6 +94,8 @@ pub(crate) struct Cleanup {
     pub(crate) finding_projects: bool,
     /// The empty folders are being looked for.
     pub(crate) finding_empty: bool,
+    /// Looking for empty folders went wrong, so the list says nothing.
+    pub(crate) empty_failed: bool,
     /// The tree the lists are about. A partial tree is not searched.
     searched: Option<u64>,
 }
@@ -170,6 +172,7 @@ impl AppState {
                 if tree_revision == self.tree_revision {
                     self.cleanup.empty = empty;
                     self.cleanup.finding_empty = false;
+                    self.cleanup.empty_failed = false;
                 }
             }
         }
@@ -189,6 +192,7 @@ impl AppState {
         cleanup.finding_old = false;
         cleanup.finding_projects = tree.is_some();
         cleanup.finding_empty = whole.is_some();
+        cleanup.empty_failed = false;
         cleanup.searched = tree.is_some().then_some(tree_revision);
         // Searches of the old tree need not start any more.
         cleanup.requests.next();

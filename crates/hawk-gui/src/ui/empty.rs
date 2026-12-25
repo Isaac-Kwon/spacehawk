@@ -89,6 +89,8 @@ fn reason_for_nothing(state: &AppState) -> Option<Text> {
         Some(Text::EmptyPartial)
     } else if state.tree.is_none() || cleanup.finding_empty {
         None
+    } else if cleanup.empty_failed {
+        Some(Text::InternalError)
     } else if cleanup.empty.lost {
         Some(Text::EmptyLost)
     } else if cleanup.empty.in_program_place {
@@ -232,6 +234,9 @@ mod tests {
         assert_eq!(reason_for_nothing(&state), Some(Text::NoEmpty));
         state.cleanup.finding_empty = true;
         assert_eq!(reason_for_nothing(&state), None);
+        state.cleanup.finding_empty = false;
+        state.cleanup.empty_failed = true;
+        assert_eq!(reason_for_nothing(&state), Some(Text::InternalError));
         state.complete = false;
         assert_eq!(reason_for_nothing(&state), Some(Text::EmptyPartial));
         let state = state_with(sample("C:\\Windows"));

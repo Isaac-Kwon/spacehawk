@@ -237,14 +237,14 @@ pub(crate) fn sheet(state: &AppState, details: &Details) -> Sheet {
     }
     if !is_computer {
         row(Text::ColumnModified, date_text(lang, tree.modified(id)));
-        row(Text::DetailsCreated, date_text(lang, tree.created(id)));
+        row(Text::DetailsCreated, titled_date(lang, tree.created(id)));
     }
     let facts = details.facts.as_deref();
     let newest = facts.and_then(|facts| facts.newest);
     if details.searching {
         row(Text::NewestInside, t(lang, Text::Searching).to_string());
     } else if let Some(newest) = newest {
-        let date = date_text(lang, tree.modified(newest));
+        let date = titled_date(lang, tree.modified(newest));
         let path = path_below(tree, id, newest);
         row(Text::NewestInside, format!("{date}, {path}"));
     }
@@ -320,6 +320,15 @@ fn date_text(lang: Lang, ticks: u64) -> String {
     }
 }
 
+/// [`date_text`] for a row whose title does not say so if the date is in UTC.
+fn titled_date(lang: Lang, ticks: u64) -> String {
+    if i18n::date(ticks).is_empty() {
+        date_text(lang, ticks)
+    } else {
+        i18n::full_date(ticks)
+    }
+}
+
 /// The path of `id` from the folder `above` down.
 fn path_below(tree: &Tree, above: NodeId, id: NodeId) -> String {
     let path = tree.path_wide(id);
@@ -365,8 +374,14 @@ fn attribute_title(attribute: Attribute) -> Text {
 
 /// What the marks of an entry mean, most important first.
 fn flag_notes(flags: NodeFlags) -> impl Iterator<Item = Text> {
-    [
-        (NodeFlags::UNREADABLE, Text::NoteUnreadable),
+    let incomplete = [
+        NodeFlags::UNREADABLE,
+        NodeFlags::ENTRIES_MISSING,
+        NodeFlags::ENTRIES_LOST,
+    ]
+    .into_iter()
+    .any(|flag| flags.contains(flag));
+    let marks = [
         (NodeFlags::LINK, Text::NoteLink),
         (NodeFlags::HARD_LINK, Text::NoteHardLink),
         (NodeFlags::ONLINE_ONLY, Text::NoteOnlineOnly),
@@ -377,7 +392,11 @@ fn flag_notes(flags: NodeFlags) -> impl Iterator<Item = Text> {
     ]
     .into_iter()
     .filter(move |&(flag, _)| flags.contains(flag))
-    .map(|(_, note)| note)
+    .map(|(_, note)| note);
+    incomplete
+        .then_some(Text::NoteUnreadable)
+        .into_iter()
+        .chain(marks)
 }
 
 #[cfg(test)]

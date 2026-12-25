@@ -324,12 +324,12 @@ fn changes_have_a_sign() {
 fn file_names_are_made_from_the_root_and_the_time() {
     let taken = UNIX_EPOCH_TICKS + 10_000_000;
     let name = |root: &str| file_name(&wide(root), taken);
-    assert_eq!(name(r"C:\"), "spacehawk-C-19700101-000001.hawksnap");
+    assert_eq!(name(r"C:\"), "spacehawk-C-19700101-000001Z.hawksnap");
     assert_eq!(
         name(r"C:\Users\홍 길동\..\a:b"),
-        "spacehawk-C-Users-홍-길동-a-b-19700101-000001.hawksnap"
+        "spacehawk-C-Users-홍-길동-a-b-19700101-000001Z.hawksnap"
     );
-    assert_eq!(name(r"\\?\"), "spacehawk-19700101-000001.hawksnap");
+    assert_eq!(name(r"\\?\"), "spacehawk-19700101-000001Z.hawksnap");
     assert_eq!(
         name(&"x".repeat(1000)).len(),
         name("").len() + 1 + NAME_LIMIT

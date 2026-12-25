@@ -28,7 +28,7 @@ const BUFFER: usize = 1 << 16;
 
 const HEADER: &str = "path,kind,allocated,logical,files,modified,created,attributes,flags\r\n";
 
-const FLAG_NAMES: [(NodeFlags, &str); 8] = [
+const FLAG_NAMES: [(NodeFlags, &str); 10] = [
     (NodeFlags::LINK, "link"),
     (NodeFlags::REPARSE_OTHER, "reparse-point"),
     (NodeFlags::ONLINE_ONLY, "online-only"),
@@ -37,6 +37,8 @@ const FLAG_NAMES: [(NodeFlags, &str); 8] = [
     (NodeFlags::UNREADABLE, "unreadable"),
     (NodeFlags::ESTIMATED, "estimated"),
     (NodeFlags::RESIDENT_GUESS, "resident-guess"),
+    (NodeFlags::ENTRIES_MISSING, "entries-missing"),
+    (NodeFlags::ENTRIES_LOST, "entries-lost"),
 ];
 
 /// What to export and how.

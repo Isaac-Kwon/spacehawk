@@ -328,6 +328,18 @@ fn place_in(outer: Place, name: &[u8], holds: u8) -> Place {
     }
 }
 
+/// Whether a name may be the short form of another, such as `PROGRA~1` for `Program Files`,
+/// which then cannot be recognized.
+fn is_short_name(name: &[u8]) -> bool {
+    let stem = name.split(|&byte| byte == b'.').next().unwrap_or_default();
+    let digits = stem.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let before = stem
+        .len()
+        .checked_sub(digits + 1)
+        .and_then(|at| stem.get(at));
+    stem.len() <= 8 && digits > 0 && before == Some(&b'~')
+}
+
 /// The place of a scan root, whose name is a whole path.
 fn place_of_root(path: &[u8], holds: u8) -> Place {
     let mut names = parts(path).peekable();
@@ -346,7 +358,11 @@ fn place_of_root(path: &[u8], holds: u8) -> Place {
     while let Some(name) = names.next() {
         // Only the last folder is in the tree.
         let holds = if names.peek().is_none() { holds } else { 0 };
-        place = place_in(place, name, holds);
+        place = if is_short_name(name) {
+            Place::Closed
+        } else {
+            place_in(place, name, holds)
+        };
     }
     // The root of an image of a volume can have any name.
     if !is_absolute && place != Place::Closed {

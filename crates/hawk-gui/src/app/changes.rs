@@ -409,7 +409,7 @@ fn save(folder: Option<&Path>, tree: &Tree, info: SnapshotInfo) -> Result<PathBu
     .map_err(|error| error.to_string())
 }
 
-/// `spacehawk-<root>-YYYYMMDD-HHMMSS.hawksnap`, with the time in UTC.
+/// `spacehawk-<root>-YYYYMMDD-HHMMSSZ.hawksnap`, with the time in UTC.
 fn file_name(root: &[u16], taken: u64) -> String {
     let mut place = String::new();
     // Whatever is not a letter or digit becomes one `-`, also at the end of a drive root.
@@ -423,13 +423,15 @@ fn file_name(root: &[u16], taken: u64) -> String {
         place.push_str(part);
     }
     let place: String = place.chars().take(NAME_LIMIT).collect();
-    // `2025-01-31T09:30:05Z` becomes `20250131-093005`.
+    // `2025-01-31T09:30:05Z` becomes `20250131-093005Z`, which tells it from the
+    // local time that the list shows.
     let time: String = filetime_iso8601(taken)
         .unwrap_or_default()
         .chars()
         .filter_map(|c| match c {
             '0'..='9' => Some(c),
             'T' => Some('-'),
+            'Z' => Some('Z'),
             _ => None,
         })
         .collect();

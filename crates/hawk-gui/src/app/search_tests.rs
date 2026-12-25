@@ -173,6 +173,6 @@ fn a_failed_search_neither_looks_busy_nor_like_an_answer() {
     replace_tree(&mut state, Some(sample("C:\\data")));
     set_text(&mut state, "txt");
     state.handle(Action::WorkerPanicked(Work::Lists, "test".to_string()));
-    assert!(!state.search.searching);
+    assert!(!state.search.searching && state.search.found.is_none());
     assert_eq!(state.search_empty_text(), "");
 }

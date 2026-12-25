@@ -212,9 +212,14 @@ pub(crate) fn page(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vi
                 .max_height(NOTE_HEIGHT)
                 .content(small(t(lang, Text::SearchHelp))),
             Border::new().grid_row(2).content(list),
-            small(&state.search_summary())
+            // Like the help, it must not push the list away in a small window.
+            ScrollViewer::new()
                 .grid_row(3)
-                .automation_live_setting(AutomationLiveSetting::Polite),
+                .max_height(NOTE_HEIGHT)
+                .content(
+                    small(&state.search_summary())
+                        .automation_live_setting(AutomationLiveSetting::Polite),
+                ),
         ))
         .into()
 }

@@ -2283,8 +2283,11 @@ impl AppState {
             Work::Lists => {
                 self.cleanup.finding_old = false;
                 self.cleanup.finding_projects = false;
-                self.cleanup.finding_empty = false;
-                self.search.searching = false;
+                self.cleanup.empty_failed |= std::mem::take(&mut self.cleanup.finding_empty);
+                if std::mem::take(&mut self.search.searching) {
+                    // It belongs to the text before.
+                    self.search.found = None;
+                }
                 self.details_failed();
                 Text::InternalError
             }

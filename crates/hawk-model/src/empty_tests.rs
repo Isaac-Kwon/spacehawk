@@ -238,11 +238,17 @@ fn the_path_of_the_scan_root_counts() {
         r"C:\Users\me\AppData\Local",
         r"D:\code\.git",
         "/home/me/code/.git",
+        // Short names hide what they stand for.
+        r"C:\PROGRA~1\Foo",
+        r"C:\WINDOW~1.0\x",
     ] {
         let tree = tree_of(root, &[r"x\"]);
         let result = empty_folders(&tree, 10);
         assert!(result.in_program_place, "{root}");
         assert!(result.entries.is_empty(), "{root}");
+    }
+    for root in [r"D:\backup~", r"D:\long name~1", r"D:\v~a1"] {
+        assert_eq!(found_in(root, &[r"x\"]), [format!(r"{root}\x")]);
     }
     for root in [r"C:\Users\me", r"\\?\C:\Users\me", r"\\server\d\Users\me"] {
         let tree = tree_of(root, &[r"Desktop\", r".cache\x\", r"x\"]);

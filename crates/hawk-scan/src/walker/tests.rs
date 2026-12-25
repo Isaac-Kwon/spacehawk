@@ -156,13 +156,12 @@ impl DirSource for &Fake {
 }
 
 fn scan_with(fake: &Fake, threads: usize, cancel: &CancelToken) -> ScanResult {
+    scan_at(&root(), fake, threads, cancel)
+}
+
+fn scan_at(root: &Path, fake: &Fake, threads: usize, cancel: &CancelToken) -> ScanResult {
     let result = Walker::new(fake)
-        .scan(
-            &root(),
-            &ScanOptions { threads },
-            cancel,
-            &Progress::default(),
-        )
+        .scan(root, &ScanOptions { threads }, cancel, &Progress::default())
         .expect("scan");
     result.tree.check_invariants().expect("invariants");
     result
@@ -243,7 +242,9 @@ fn sample_with_exact() -> Fake {
 /// Whatever could not be read must not look like an empty folder.
 #[test]
 fn only_folders_that_were_read_completely_are_reported_as_empty() {
-    let root = root();
+    // Not in the temporary folder, which is a place of programs.
+    let root =
+        std::path::absolute(if cfg!(windows) { r"C:\data" } else { "/data" }).expect("absolute");
     let mut fake = Fake::default().with(
         &root,
         vec![
@@ -259,7 +260,7 @@ fn only_folders_that_were_read_completely_are_reported_as_empty() {
     }
     fake = fake.with(&root.join("outer"), vec![dir("inner"), dir("locked too")]);
     fake.damaged.push(root.join("damaged"));
-    let result = scan(&fake);
+    let result = scan_at(&root, &fake, 4, &CancelToken::new());
     let tree = &result.tree;
     assert_eq!(result.stats.entry_errors, 1);
     let flags = |name| tree.flags(find(tree, &[name]));
