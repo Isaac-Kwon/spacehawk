@@ -121,22 +121,42 @@ No WinDirStat or Space Investigator source code or icons are used.
 
 ## Command line
 
-`hawk help` shows every command and option. The main ones:
+`hawk` lists the commands, and `hawk help <command>` explains one with its options.
 
 | Command | Purpose |
 |---|---|
 | `hawk scan <PATH> [--files]` | The largest items directly in a folder, or the largest files |
-| `hawk reconcile <DRIVE>` | Compare a scan with the used space that Windows reports |
-| `hawk compare <DRIVE>` | Scan in both ways and explain the differences |
-| `hawk export <PATH> --csv <file>` (or `--json <file>`) | Write the results to a file |
+| `hawk tree <PATH> [--depth <N>]` | The folders as an indented tree, the largest first |
+| `hawk find <PATH> <QUERY>` | The largest files and folders whose name or path matches |
+| `hawk types <PATH>` | Sizes by kind of file, such as videos or documents |
+| `hawk drives` | The drives with their capacity and free space |
+| `hawk info <PATH>` | Details of one folder |
 | `hawk hints <PATH>` | Data that is often worth cleaning up |
 | `hawk old <PATH> [--days <N>]` | Files and folders not modified for N days (default 365) |
 | `hawk builds <PATH>` | Build output by project |
+| `hawk empty <PATH>` | Folders without any files |
 | `hawk snapshot <PATH> --out <file>` | Save a scan |
 | `hawk diff <OLD> <NEW>` | Compare two snapshots, or a snapshot with a folder as it is now |
+| `hawk export <PATH> --csv <file>` (or `--json <file>`) | Write the results to a file |
+| `hawk reconcile <DRIVE>` | Compare a scan with the used space that Windows reports |
+| `hawk compare <DRIVE>` | Scan in both ways and explain the differences |
 
 `DRIVE` is written like `C:`. `export` and `snapshot` replace an existing file only with
 `--force`. `hawk` never deletes your files.
+
+The commands from `scan` to `empty`, and `diff`, print one JSON object with `--json`, with sizes
+in bytes. In PowerShell:
+
+```powershell
+(hawk find C:\ *.iso --json | ConvertFrom-Json).entries | Select-Object path, allocated
+```
+
+To complete commands and options with the Tab key, add this line to your PowerShell profile
+(`hawk help completions` explains it):
+
+```powershell
+hawk completions powershell | Out-String | Invoke-Expression
+```
 
 ## Known limits
 

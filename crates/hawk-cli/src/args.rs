@@ -6,52 +6,9 @@ use std::path::PathBuf;
 use hawk_platform::DriveLetter;
 
 use crate::{
-    builds_cmd, diff_cmd, drives_cmd, empty_cmd, find_cmd, old_cmd, snapshot_cmd, tree_cmd,
+    builds_cmd, diff_cmd, drives_cmd, empty_cmd, find_cmd, help, old_cmd, snapshot_cmd, tree_cmd,
     types_cmd,
 };
-
-pub const USAGE: &str = "\
-usage:
-  hawk help | --help
-  hawk scan <PATH> [--mft | --walk] [--top <N>] [--threads <N>] [--files] [--report <path>]
-  hawk compare <DRIVE> [--top <N>] [--report <path>]
-  hawk check-sizes <PATH> [--sample <N>] [--report <path>]
-  hawk reconcile <DRIVE> [--report <path>]
-  hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
-  hawk hints <PATH>
-  hawk types <PATH> [--mft | --walk]
-  hawk info <PATH>
-  hawk old <PATH> [--days <N>] [--top <N>]
-  hawk find <PATH> <QUERY> [--files | --folders] [--top <N>] [--mft | --walk]
-  hawk builds <PATH> [--top <N>]
-  hawk empty <PATH> [--top <N>] [--mft | --walk]
-  hawk snapshot <PATH> --out <file> [--force]
-  hawk diff <OLD> <NEW> [--depth <N>] [--top <N>]
-  hawk bench synthetic [--files <N>] [--seed <S>]
-  hawk bench treemap [--files <N>] [--seed <S>] [--width <PX>] [--height <PX>]
-  hawk feasibility boot-sector <DRIVE> [--report <path>]
-  hawk feasibility volume-props <DRIVE> [--report <path>]
-  hawk feasibility recycle [--dir <dir>] [--report <path>]
-  hawk feasibility alloc-size [--dir <dir>] [--report <path>]
-
-DRIVE is written like C:
-scan lists the largest direct children of PATH, or with --files the largest files. The root
-of an NTFS drive is read through its MFT if that is possible (administrator rights) and
-walked otherwise; --mft and --walk allow only one of the two.
-compare scans a drive in both ways and explains the differences
-export replaces an existing file only with --force
-hints lists data that is often worth cleaning up; it never deletes anything
-types adds up the sizes by kind of file, such as videos or documents
-info describes a folder: its sizes, dates, attributes, largest files and extensions
-old lists files and folders in which nothing was modified for N days (default 365)
-find lists the largest files and folders that match all words of QUERY, ignoring case. A word
-matches a part of the name, with * or ? the whole name, and with \\ or / the path below PATH
-(* also stands for \\). Quote QUERY for the shell; \"quotes\" in it keep spaces in a word.
-builds lists build output by project; it never deletes anything
-empty lists folders without any files; it never deletes anything
-snapshot saves a scan; diff compares two of them, or a snapshot with a folder to scan now
-exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP
-";
 
 /// Rows `scan` prints when `--top` is not given.
 pub const DEFAULT_TOP: usize = 20;
@@ -129,7 +86,10 @@ pub enum Check {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Help,
+    /// The overview, or the help of a command or group.
+    Help(Option<&'static str>),
+    Version,
+    Completions,
     Scan(ScanArgs),
     Compare {
         drive: DriveLetter,
@@ -201,10 +161,13 @@ pub fn take_json(mut arguments: Vec<OsString>) -> (bool, Vec<OsString>) {
     }
 }
 
-/// Parses the arguments after the program name.
+/// Parses the arguments after the program name. A command also needs a row in the table of
+/// [`help`], or it is refused as unknown.
 pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
+    if let Some(command) = help::parse(arguments)? {
+        return Ok(command);
+    }
     match arguments {
-        [only] if only == "help" || only == "--help" => Ok(Command::Help),
         [group, name, rest @ ..] if group == "feasibility" => feasibility(name, rest),
         [name, rest @ ..] if name == "scan" => scan(rest),
         [name, rest @ ..] if name == "compare" => compare(rest),
@@ -224,7 +187,6 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "diff" => diff_cmd::parse(rest).map(Command::Diff),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [group, name, rest @ ..] if group == "bench" && name == "treemap" => bench_treemap(rest),
-        [] => Err("missing command".to_string()),
         _ => Err("unknown command".to_string()),
     }
 }
@@ -568,7 +530,7 @@ mod tests {
         assert_eq!(take(&["scan", "d", "--json", "--json"]), (true, false));
         assert_eq!(take(&["compare", "C:", "--json"]), (false, false));
         assert_eq!(take(&["export", "d", "--json", "f"]), (false, true));
-        assert_eq!(take(&[]), (false, false));
+        assert_eq!(take(&[]), (false, true));
     }
 
     #[test]
@@ -606,8 +568,7 @@ mod tests {
 
     #[test]
     fn parses_commands() {
-        assert_eq!(parse_line(&["help"]), Ok(Command::Help));
-        assert_eq!(parse_line(&["--help"]), Ok(Command::Help));
+        assert_eq!(parse_line(&["help"]), Ok(Command::Help(None)));
         let drive = DriveLetter::parse("C:").expect("valid drive");
         assert_eq!(
             parse_line(&["feasibility", "boot-sector", "c:", "--report", "r.txt"]),
@@ -845,8 +806,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_input() {
-        let lines: [&[&str]; 10] = [
-            &[],
+        let lines: [&[&str]; 9] = [
             &["scan"],
             &["help", "me"],
             &["feasibility"],

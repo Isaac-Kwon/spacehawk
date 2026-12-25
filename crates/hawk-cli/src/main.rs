@@ -8,12 +8,14 @@ mod bench_treemap;
 mod builds_cmd;
 mod check_sizes;
 mod compare;
+mod completions;
 mod diff_cmd;
 mod drives_cmd;
 mod empty_cmd;
 mod export_cmd;
 mod feasibility;
 mod find_cmd;
+mod help;
 mod hints_cmd;
 mod info_cmd;
 mod json_out;
@@ -37,11 +39,9 @@ fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     let (json, arguments) = args::take_json(arguments);
     match args::parse(&arguments) {
-        Ok(Command::Help) => {
-            // A closed pipe is not worth reporting for the help text.
-            let _ = io::stdout().write_all(args::USAGE.as_bytes());
-            ExitCode::SUCCESS
-        }
+        Ok(Command::Help(topic)) => print(&help::text(topic)),
+        Ok(Command::Version) => print(&help::version()),
+        Ok(Command::Completions) => print(&completions::powershell()),
         Ok(Command::Feasibility { check, report }) => feasibility::run(&check, report.as_deref()),
         Ok(Command::Scan(arguments)) => scan_cmd::run(&arguments, json),
         Ok(Command::Compare { drive, top, report }) => compare::run(drive, top, report.as_deref()),
@@ -66,9 +66,18 @@ fn main() -> ExitCode {
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
         Ok(Command::BenchTreemap(arguments)) => bench_treemap::run(&arguments),
         Err(message) => {
-            let _ = write!(io::stderr(), "hawk: {message}\n\n{}", args::USAGE);
+            let more = help::pointer(&arguments);
+            let _ = writeln!(io::stderr(), "hawk: {message}\n{more}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// Prints a text that is ready. A closed output pipe is not worth reporting.
+fn print(text: &str) -> ExitCode {
+    match io::stdout().write_all(text.as_bytes()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => ExitCode::FAILURE,
+        _ => ExitCode::SUCCESS,
     }
 }
 
