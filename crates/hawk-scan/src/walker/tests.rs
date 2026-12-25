@@ -77,6 +77,8 @@ struct Fake {
     dirs: HashMap<PathBuf, Vec<Entry>>,
     /// Exact allocation sizes; other files report their size rounded up to `cluster`.
     exact: HashMap<PathBuf, u64>,
+    /// What folders say about themselves, where the listing of the parent lags behind.
+    own_modified: HashMap<PathBuf, u64>,
     cluster: Option<u64>,
     file_system: Option<&'static str>,
     cancel_at: Option<(PathBuf, CancelToken)>,
@@ -113,7 +115,10 @@ impl DirSource for &Fake {
 
     fn stat(&self, path: &Path) -> io::Result<EntryInfo> {
         if self.dirs.contains_key(path) {
-            Ok(dir("root").info())
+            Ok(EntryInfo {
+                modified: self.own_modified.get(path).copied().unwrap_or(1),
+                ..dir("root").info()
+            })
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
@@ -458,6 +463,19 @@ fn the_root_has_its_own_attributes_and_times() {
     let root = tree.root();
     assert_eq!(tree.attributes(root), attr::DIRECTORY);
     assert_eq!((tree.modified(root), tree.created(root)), (1, 1));
+}
+
+#[test]
+fn a_folder_has_the_time_it_reports_itself() {
+    let path = root().join("sub");
+    let mut fake = Fake::default()
+        .with(&root(), vec![dir("sub"), dir("denied")])
+        .with(&path, vec![file("a", 1)]);
+    fake.own_modified.insert(path, 7);
+    let tree = scan(&fake).tree;
+    assert_eq!(tree.modified(find(&tree, &["sub"])), 7);
+    // Without an answer the listing has to do.
+    assert_eq!(tree.modified(find(&tree, &["denied"])), 1);
 }
 
 #[test]

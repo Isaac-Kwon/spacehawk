@@ -71,7 +71,9 @@ struct Listed {
 }
 
 enum Message {
-    Listed(NodeId, Listed),
+    /// With what the folder says about itself. The entry of a folder in the listing of its
+    /// parent can lag behind for a while, and then a deletion would find it "changed".
+    Listed(NodeId, Option<EntryInfo>, Listed),
     Failed(NodeId, PathBuf, io::Error),
     /// The folder was not listed (or not completely) because of cancellation.
     Cancelled,
@@ -222,7 +224,13 @@ fn coordinate(
         };
         outstanding -= 1;
         pending = match message {
-            Message::Listed(node, listed) => builder.append(node, listed)?,
+            Message::Listed(node, own, listed) => {
+                if let Some(own) = own.filter(|own| own.is_dir && !own.is_link) {
+                    let tree = &mut builder.tree;
+                    tree.set_info(node, own.modified, own.created, own.attributes);
+                }
+                builder.append(node, listed)?
+            }
             Message::Failed(node, path, error) => {
                 builder.skip(node, path, &error);
                 Vec::new()
@@ -253,8 +261,10 @@ fn work<S: DirSource>(
             results,
             sent: false,
         };
+        // Before the listing: a change in between must look like a change, not go unnoticed.
+        let own = source.stat(&job.path).ok();
         let message = match list_folder(source, &job.path, facts, cancel) {
-            Ok(Some(listed)) => Message::Listed(job.node, listed),
+            Ok(Some(listed)) => Message::Listed(job.node, own, listed),
             Ok(None) => Message::Cancelled,
             Err(error) => Message::Failed(job.node, job.path, error),
         };

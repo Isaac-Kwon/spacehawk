@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hawk_actions::{Change, How, Outcome, Refusal, Target, execute, plan};
 use hawk_model::{NewNode, NodeFlags, NodeId, NodeKind, Tree};
-use hawk_platform::fs::{EntryInfo, list_dir, name_to_wide};
+use hawk_platform::fs::{EntryInfo, list_dir, name_to_wide, stat};
 use hawk_platform::launch;
 use hawk_platform::path::plain_path;
 
@@ -65,7 +65,10 @@ impl Drop for Scratch {
     }
 }
 
-fn add(tree: &mut Tree, parent: NodeId, path: &Path, info: &EntryInfo) -> NodeId {
+fn add(tree: &mut Tree, parent: NodeId, path: &Path, listed: &EntryInfo) -> NodeId {
+    // Like the walker, which asks the folders that it opens about themselves.
+    let own = (listed.is_dir && !listed.is_link).then(|| stat(path).expect("stat"));
+    let info = own.as_ref().unwrap_or(listed);
     let name = name_to_wide(&info.name);
     let node = NewNode {
         name: &name,
@@ -94,7 +97,8 @@ fn add(tree: &mut Tree, parent: NodeId, path: &Path, info: &EntryInfo) -> NodeId
     id
 }
 
-/// What the directory walker would know: everything comes from folder listings.
+/// What the directory walker would know: files and links as their folder lists them,
+/// folders as they describe themselves.
 fn scan(path: &Path) -> Target {
     let parent = path.parent().expect("parent");
     let info = list_dir(parent)
