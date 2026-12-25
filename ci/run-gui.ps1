@@ -273,6 +273,28 @@ function Get-FolderState([string]$Path) {
 # mark in the ANSI code page. These are the Hangul syllables of "hangeul".
 $koreanName = -join [char[]]@(0xD55C, 0xAE00)
 
+# The icon that Explorer shows for the program. A program without one gets a general icon, so
+# this looks for the dark blue at the left edge of the logo (#0F2341).
+if ($desktopAvailable) {
+    $status = 'FAIL'
+    try {
+        $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $BinDir $exeName))
+        $image = $icon.ToBitmap()
+        $image.Save((Join-Path $OutDir 'program-icon.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $color = $image.GetPixel(1, [int]($image.Height / 2))
+        $reason = "the color at the left edge is $color"
+        $distance = [Math]::Abs($color.R - 0x0F) + [Math]::Abs($color.G - 0x23) + [Math]::Abs($color.B - 0x41)
+        if ($color.A -eq 255 -and $distance -le 12) { $status = 'PASS' }
+        $image.Dispose()
+        $icon.Dispose()
+    }
+    catch {
+        $reason = "the icon could not be read: $($_.Exception.Message)"
+    }
+    if ($status -eq 'FAIL') { Write-Host "::error::gui program-icon: $reason" }
+    [void]$results.Add([pscustomobject]@{ Name = 'program-icon'; Status = $status; Reason = $reason })
+}
+
 $fixture = Join-Path $env:USERPROFILE ('spacehawk-gui-' + [Guid]::NewGuid().ToString('N'))
 $fixtureCreated = $false
 try {

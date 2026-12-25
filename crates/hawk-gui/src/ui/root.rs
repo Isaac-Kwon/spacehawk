@@ -23,6 +23,9 @@ use crate::app::settings::{self, Settings, Theme, WindowBounds};
 use crate::app::state::{Action, AppState, Dialog, Effect, FilterField, Origin, SimpleDialog};
 use crate::app::worker;
 
+/// Shown in the title bar. The icon of the program (see `build.rs`) is made from it.
+const LOGO: &[u8] = include_bytes!("../../assets/spacehawk.svg");
+
 /// Assumed for dragging a border until the window reports its size.
 const FIRST_SIZE: WindowSize = WindowSize {
     width: 1280.0,
@@ -598,6 +601,15 @@ impl Component for Root {
             Some(target) => format!("{} - {}", target.text(), t(lang, Text::AppName)),
             None => t(lang, Text::AppName).to_string(),
         };
-        context.window_frame(title, content)
+        // What `ViewContext::window_frame` does, with the logo in the title bar.
+        context.window_title(title.clone());
+        let logo = Icon::image_svg(EncodedImage::from_static(LOGO));
+        Grid::new()
+            .rows([GridLength::Auto, GridLength::STAR])
+            .children((
+                TitleBar::new().title(title).icon(logo),
+                Border::new().grid_row(1).content(content),
+            ))
+            .into()
     }
 }

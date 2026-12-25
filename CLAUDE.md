@@ -177,6 +177,7 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 | `crates/hawk-platform` | Volume reads, WinRT calls, launching programs | The only crate that may use `windows`, open volumes or (besides `xtask`) use `std::process::Command` |
 | `crates/hawk-cli` | `hawk`: scanning, export, benchmarking, feasibility | No UI crates |
 | `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
+| `crates/hawk-gui/assets` | Our own logo: `spacehawk.svg` (title bar, README) and `spacehawk.ico`, rendered from it in 8 sizes; `build.rs` puts the `.ico` into `spacehawk.exe` | Change both files together |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
 | `ci/` | Scripts used by CI, including the feasibility harness | |
 | `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M6), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
