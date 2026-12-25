@@ -14,6 +14,7 @@
   <a href="https://github.com/Isaac-Kwon/spacehawk/actions/workflows/ci.yml"><img src="https://github.com/Isaac-Kwon/spacehawk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4" alt="Windows 10 and 11, x64">
   <img src="https://img.shields.io/badge/unsafe-forbidden-success" alt="unsafe code is forbidden">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
@@ -262,3 +263,7 @@ The two programs also use `hawk-model` and `hawk-platform` directly.
 - [KICKOFF.md](KICKOFF.md): the project brief
 - [CLAUDE.md](CLAUDE.md): rules and commands for development
 - [docs/](docs/): results of the milestones, dependencies and the feasibility report
+
+## License
+
+Copyright 2026 Minjae Kwon. Licensed under the [Apache License, Version 2.0](LICENSE).
