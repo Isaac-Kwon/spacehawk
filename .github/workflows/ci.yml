@@ -1,0 +1,272 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# RUSTFLAGS is deliberately never set: it would make Cargo ignore .cargo/config.toml,
+# which links the C runtime statically.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  enforce:
+    name: Repository rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      - name: Enforcement checks (xtask)
+        run: cargo run --locked -p xtask -- enforce
+
+      # Independent of xtask on purpose: a bug in our own checker must not hide a forbidden feature.
+      - name: No Win32 or Wdk feature in the resolved dependency tree
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked --workspace --target x86_64-pc-windows-msvc \
+            -e normal,build --prefix none -f "{p} {f}" > tree.txt
+          sort -u tree.txt
+          if grep -E 'Win32|Wdk' tree.txt; then
+            echo "::error::A Win32 or Wdk feature (or package) is in the resolved dependency tree (lines above)."
+            exit 1
+          fi
+
+      - name: List all locked packages
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          awk -F'"' '/^name = / { name = $2 } /^version = "/ && name != "" { print name, $2; name = "" }' Cargo.lock | sort
+
+  lint-test:
+    name: Format, lint and test (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      # fmt, clippy and test all run even when an earlier one fails, so that one CI round
+      # reports everything. The last step turns any failure into a job failure.
+      - name: cargo fmt
+        id: fmt
+        continue-on-error: true
+        run: cargo fmt --all --check
+
+      # The tree is restored afterwards so that clippy and test see the committed sources
+      # (and report the committed line numbers).
+      - name: Create formatting patch
+        if: steps.fmt.outcome == 'failure'
+        shell: bash
+        run: |
+          cargo fmt --all || echo "::warning::cargo fmt --all failed; the patch may be incomplete"
+          git diff > fmt.patch
+          git checkout -- .
+          cat fmt.patch
+
+      - name: Upload formatting patch
+        if: steps.fmt.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fmt-patch
+          path: fmt.patch
+          if-no-files-found: warn
+
+      - name: cargo clippy
+        id: clippy
+        continue-on-error: true
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        id: test
+        continue-on-error: true
+        run: cargo test --locked --workspace
+
+      - name: Gate
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          FMT: ${{ steps.fmt.outcome }}
+          CLIPPY: ${{ steps.clippy.outcome }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          echo "fmt=$FMT clippy=$CLIPPY test=$TEST"
+          if [[ "$FMT" == failure || "$CLIPPY" == failure || "$TEST" == failure ]]; then
+            echo "::error::Failed: fmt=$FMT clippy=$CLIPPY test=$TEST"
+            exit 1
+          fi
+
+  portable:
+    name: Platform-independent crates (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PACKAGES: >-
+        -p hawk-model -p hawk-treemap -p hawk-scan -p hawk-platform
+        -p hawk-actions -p hawk-cli -p xtask
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      # $PACKAGES is expanded unquoted on purpose: it is a list of arguments.
+      - name: cargo clippy
+        id: clippy
+        continue-on-error: true
+        run: cargo clippy --locked $PACKAGES --all-targets -- -D warnings
+
+      - name: cargo test
+        id: test
+        continue-on-error: true
+        run: cargo test --locked $PACKAGES
+
+      - name: Gate
+        if: ${{ !cancelled() }}
+        env:
+          CLIPPY: ${{ steps.clippy.outcome }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          echo "clippy=$CLIPPY test=$TEST"
+          if [[ "$CLIPPY" == failure || "$TEST" == failure ]]; then
+            echo "::error::Failed: clippy=$CLIPPY test=$TEST"
+            exit 1
+          fi
+
+  feasibility:
+    name: M0 feasibility checks (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Must satisfy the minimum version windows-reactor asks for (RUNTIME_VERSION in its
+      # bootstrap.rs); change both together when the windows-rs crates are upgraded.
+      WINDOWS_APP_RUNTIME_VERSION: "2.6.4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      - name: Build release binaries and examples
+        id: build
+        run: cargo build --locked --release -p hawk-cli -p hawk-gui --bins --examples
+
+      # A failure is remembered for the final gate; the runtime checks still run.
+      - name: PE checks (DLL load flags, static imports)
+        id: pe
+        continue-on-error: true
+        run: >-
+          cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only
+          target\release\spacehawk.exe
+          target\release\hawk.exe
+          target\release\examples\feas_virtual_list.exe
+          target\release\examples\feas_bitmap_4k.exe
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\windows-app-runtime
+          key: windows-app-runtime-nupkg-${{ env.WINDOWS_APP_RUNTIME_VERSION }}
+
+      # Windows PowerShell 5.1: the Appx module is unreliable in PowerShell 7.
+      - name: Install the Windows App Runtime
+        shell: powershell
+        run: ./ci/install-windows-app-runtime.ps1 -Version $env:WINDOWS_APP_RUNTIME_VERSION -CacheDir "$env:RUNNER_TEMP\windows-app-runtime"
+
+      # Runs even if the runtime installation failed: the command-line checks do not need it.
+      - name: Run the feasibility checks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: powershell
+        run: ./ci/run-feasibility.ps1
+
+      - name: Upload feasibility results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feasibility-results
+          path: feasibility-out
+          if-no-files-found: warn
+
+      - name: Add the feasibility summary to the job summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f feasibility-out/summary.md ]]; then
+            cat feasibility-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No feasibility summary was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Gate
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PE: ${{ steps.pe.outcome }}
+        run: |
+          echo "pe-info=$PE"
+          if [[ "$PE" == failure ]]; then
+            echo "::error::The PE checks failed; see the step 'PE checks (DLL load flags, static imports)'."
+            exit 1
+          fi
