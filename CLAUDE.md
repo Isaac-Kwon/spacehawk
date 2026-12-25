@@ -198,7 +198,7 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 | `crates/hawk-gui/assets` | Our own logo: `spacehawk.svg` (title bar, README) and `spacehawk.ico`, rendered from it in 8 sizes; `build.rs` puts the `.ico` into `spacehawk.exe` | Change both files together |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
 | `ci/` | Scripts used by CI, including the feasibility harness | |
-| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M9), `feasibility-results/` (reports and screenshots of the CI run it cites), `images/` (README screenshots, cut from the `gui-results` artifact of CI run 51786838264) | |
+| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M9), `feasibility-results/` (reports and screenshots of the CI run it cites), `images/` (README screenshots, cut from the `gui-results` artifact of CI run 51830045970) | |
 | `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility`, `m1`, `gui` | |
 | `.github/workflows/release.yml` | Builds, tests and publishes a release | Started by hand on `main`, or by a tag `v*` |
 
