@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use crate::Tree;
 use crate::names::lossy_wtf8;
+use crate::{NodeId, Tree};
 
 /// The files of one extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,37 +33,42 @@ pub(crate) fn lower_into(text: &str, out: &mut String) {
 impl Tree {
     /// Totals per extension over all files, largest allocated size first.
     pub fn extension_stats(&self) -> Vec<ExtensionStat> {
-        let mut totals: HashMap<String, ExtensionStat> = HashMap::new();
-        let mut key = String::new();
-        for id in self.file_ids() {
-            lower_into(&lossy_wtf8(extension_of(self.name_bytes(id))), &mut key);
-            let logical = self.own_logical(id);
-            let allocated = self.own_allocated(id);
-            // The key is copied only the first time an extension is seen.
-            if let Some(stat) = totals.get_mut(&key) {
-                stat.files += 1;
-                stat.logical = stat.logical.saturating_add(logical);
-                stat.allocated = stat.allocated.saturating_add(allocated);
-            } else {
-                totals.insert(
-                    key.clone(),
-                    ExtensionStat {
-                        extension: key.clone(),
-                        files: 1,
-                        logical,
-                        allocated,
-                    },
-                );
-            }
-        }
-        let mut stats: Vec<ExtensionStat> = totals.into_values().collect();
-        stats.sort_by(|a, b| {
-            (b.allocated, b.logical)
-                .cmp(&(a.allocated, a.logical))
-                .then_with(|| a.extension.cmp(&b.extension))
-        });
-        stats
+        stats_of(self, self.file_ids())
     }
+}
+
+/// Totals per extension over `files`, largest allocated size first.
+pub(crate) fn stats_of(tree: &Tree, files: impl Iterator<Item = NodeId>) -> Vec<ExtensionStat> {
+    let mut totals: HashMap<String, ExtensionStat> = HashMap::new();
+    let mut key = String::new();
+    for id in files {
+        lower_into(&lossy_wtf8(extension_of(tree.name_bytes(id))), &mut key);
+        let logical = tree.own_logical(id);
+        let allocated = tree.own_allocated(id);
+        // The key is copied only the first time an extension is seen.
+        if let Some(stat) = totals.get_mut(&key) {
+            stat.files += 1;
+            stat.logical = stat.logical.saturating_add(logical);
+            stat.allocated = stat.allocated.saturating_add(allocated);
+        } else {
+            totals.insert(
+                key.clone(),
+                ExtensionStat {
+                    extension: key.clone(),
+                    files: 1,
+                    logical,
+                    allocated,
+                },
+            );
+        }
+    }
+    let mut stats: Vec<ExtensionStat> = totals.into_values().collect();
+    stats.sort_by(|a, b| {
+        (b.allocated, b.logical)
+            .cmp(&(a.allocated, a.logical))
+            .then_with(|| a.extension.cmp(&b.extension))
+    });
+    stats
 }
 
 #[cfg(test)]

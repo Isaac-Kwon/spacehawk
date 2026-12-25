@@ -16,6 +16,7 @@ usage:
   hawk reconcile <DRIVE> [--report <path>]
   hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
   hawk hints <PATH>
+  hawk info <PATH>
   hawk old <PATH> [--days <N>] [--top <N>]
   hawk builds <PATH> [--top <N>]
   hawk snapshot <PATH> --out <file> [--force]
@@ -34,6 +35,7 @@ walked otherwise; --mft and --walk allow only one of the two.
 compare scans a drive in both ways and explains the differences
 export replaces an existing file only with --force
 hints lists data that is often worth cleaning up; it never deletes anything
+info describes a folder: its sizes, dates, attributes, largest files and extensions
 old lists files and folders in which nothing was modified for N days (default 365)
 builds lists build output by project; it never deletes anything
 snapshot saves a scan; diff compares two of them, or a snapshot with a folder to scan now
@@ -136,6 +138,9 @@ pub enum Command {
     Hints {
         path: PathBuf,
     },
+    Info {
+        path: PathBuf,
+    },
     Old(old_cmd::Args),
     Builds(builds_cmd::Args),
     Snapshot(snapshot_cmd::Args),
@@ -170,6 +175,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "reconcile" => reconcile(rest),
         [name, rest @ ..] if name == "export" => export(rest),
         [name, rest @ ..] if name == "hints" => hints(rest),
+        [name, rest @ ..] if name == "info" => info(rest),
         [name, rest @ ..] if name == "old" => old_cmd::parse(rest).map(Command::Old),
         [name, rest @ ..] if name == "builds" => builds_cmd::parse(rest).map(Command::Builds),
         [name, rest @ ..] if name == "snapshot" => snapshot_cmd::parse(rest).map(Command::Snapshot),
@@ -357,6 +363,16 @@ fn hints(arguments: &[OsString]) -> Result<Command, String> {
         positional(&mut path, argument)?;
     }
     Ok(Command::Hints {
+        path: path.ok_or("missing <PATH>")?,
+    })
+}
+
+fn info(arguments: &[OsString]) -> Result<Command, String> {
+    let mut path = None;
+    for argument in arguments {
+        positional(&mut path, argument)?;
+    }
+    Ok(Command::Info {
         path: path.ok_or("missing <PATH>")?,
     })
 }
@@ -622,6 +638,20 @@ mod tests {
             &["hints"],
             &["hints", "a", "b"],
         ];
+        for line in bad {
+            assert!(parse_line(line).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_info() {
+        assert_eq!(
+            parse_line(&["info", "c:"]),
+            Ok(Command::Info {
+                path: PathBuf::from(r"C:\"),
+            })
+        );
+        let bad: [&[&str]; 3] = [&["info"], &["info", "a", "b"], &["info", "a", "--top"]];
         for line in bad {
             assert!(parse_line(line).is_err(), "{line:?}");
         }

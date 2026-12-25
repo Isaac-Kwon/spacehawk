@@ -9,6 +9,7 @@
 
 pub mod age;
 pub mod artifacts;
+pub mod details;
 pub mod diff;
 pub mod export;
 mod ext;
