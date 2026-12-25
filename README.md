@@ -2,52 +2,105 @@
   <img src="crates/hawk-gui/assets/spacehawk.svg" width="128" height="128" alt="spacehawk logo">
 </p>
 
-# spacehawk
+<h1 align="center">spacehawk</h1>
 
-spacehawk is a disk space analyzer for Windows, written in safe Rust. It scans drives or
-folders, shows what uses the space, accounts for the space that a scan cannot explain, and
-helps you clean up. The interface is in Korean and English.
+<p align="center">
+  <b>See what fills your Windows drive, and clean it up safely.</b><br>
+  A disk space analyzer in safe Rust, in Korean and English.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Isaac-Kwon/spacehawk/releases/latest"><img src="https://img.shields.io/github/v/release/Isaac-Kwon/spacehawk?label=release" alt="Latest release"></a>
+  <a href="https://github.com/Isaac-Kwon/spacehawk/actions/workflows/ci.yml"><img src="https://github.com/Isaac-Kwon/spacehawk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4" alt="Windows 10 and 11, x64">
+  <img src="https://img.shields.io/badge/unsafe-forbidden-success" alt="unsafe code is forbidden">
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#known-limits">Known limits</a> ·
+  <a href="#build">Build</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/folder-blocks.png" width="820" alt="A scan of drive C: with the folder tree, the file extensions and the treemap, in which the block of Program Files is split into its folders">
+</p>
 
 ## Download
 
-Get the programs from [Releases](https://github.com/Isaac-Kwon/spacehawk/releases):
+| File | Contents |
+|---|---|
+| [**spacehawk.exe**](https://github.com/Isaac-Kwon/spacehawk/releases/latest/download/spacehawk.exe) | The application |
+| [**hawk.exe**](https://github.com/Isaac-Kwon/spacehawk/releases/latest/download/hawk.exe) | The command line tool |
+| [SHA256SUMS.txt](https://github.com/Isaac-Kwon/spacehawk/releases/latest/download/SHA256SUMS.txt) | Checksums, to compare with `Get-FileHash <file>` in PowerShell |
 
-- `spacehawk-<version>-x64.zip`: both programs
-- `spacehawk.exe`: the application
-- `hawk.exe`: the command line tool
-- `SHA256SUMS.txt`: checksums. `Get-FileHash <file>` in PowerShell shows the one of your copy.
+A zip file with both programs and all earlier versions are under
+[Releases](https://github.com/Isaac-Kwon/spacehawk/releases).
 
-There is no installer. The programs are not signed, so Windows SmartScreen may warn before the
-first start.
+1. Download `spacehawk.exe`. There is no installer. You need Windows 10 or 11, x64.
+2. Install the Microsoft
+   [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 2.x
+   (2.6.4 or later). If it is missing, a message offers the download. `hawk.exe` does not need it.
+3. Start the program. It is not signed, so Windows SmartScreen may warn before the first start.
+4. For exact sizes and a much faster scan of an NTFS drive, right-click the program and choose
+   "Run as administrator". It also works without.
 
-### Requirements
+## Features
 
-- Windows 10 or 11, x64
-- For `spacehawk.exe`, the Microsoft
-  [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) 2.x
-  (2.6.4 or later). If it is missing, a message offers the download. `hawk.exe` does not need it.
+| | |
+|---|---|
+| **Fast, exact scan** | With administrator rights, spacehawk reads the file table (MFT) of a local NTFS drive. Otherwise it walks the folders; those sizes are labelled as estimates. Skipped folders are listed. |
+| **Treemap of folder blocks** | Starts with the top-level folders as named blocks. Click a block to split it in place, click its title bar to merge it again, or show all files at once. Colors show the file type or the age. |
+| **Lists and filters** | Folder tree, file extensions and largest files, filtered by name, extension, size and date. |
+| **Used space explained** | Compares the scan of a drive with the usage that Windows reports, and shows what remains unexplained. |
+| **Cleanup hints** | Explains data that often takes a lot of space, such as virtual disks, package caches, memory dumps and old Windows installations. |
+| **Old files** | Files and folders in which nothing was modified for a long time. |
+| **Build output by project** | Rust `target`, `node_modules`, .NET, CMake and Gradle builds, Python environments and caches. |
+| **Basket** | Collect items from the lists and delete them together. Nothing gets into the basket by itself. |
+| **Snapshots** | Save a scan and later see what has grown or shrunk since. Snapshots stay on your computer, in `%LOCALAPPDATA%\spacehawk\snapshots`. |
+| **Export** | CSV or JSON. |
 
-## What it does
+The hints and lists only inform; you decide what to delete.
 
-- **Scan.** With administrator rights, spacehawk reads the file table (MFT) of a local NTFS
-  drive, which is fast and gives exact sizes. Otherwise it walks the folders; those sizes are
-  labelled as estimates. Skipped folders are listed.
-- **Explore.** A folder tree, a treemap, file extensions and the largest files, with a filter
-  by name, extension, size and date. The treemap can color files by type or by age.
-  It starts with the top-level folders as named blocks: click a block to split it in place,
-  click its title bar to merge it again, or switch to a view of all files at once.
-- **Used space.** Compares the scan of a drive with the usage that Windows reports, and shows
-  what remains unexplained.
-- **Clean up.** Hints about data that often takes a lot of space, files and folders in which
-  nothing was modified for a long time, and build output (such as Rust `target` and
-  `node_modules` folders) grouped by project. These lists only inform.
-- **Basket.** Collect items from the lists and delete them together. Nothing gets into the
-  basket by itself.
-- **Changes.** Save a snapshot of a scan and later see what has grown or shrunk since.
-  Snapshots stay on your computer, in `%LOCALAPPDATA%\spacehawk\snapshots`.
-- **Export** as CSV or JSON.
+### Screenshots
 
-[docs/milestones.md](docs/milestones.md) lists what was checked and measured.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/all-files-dark.png" alt="Treemap of all files on drive C: in the dark theme"><br>All files at once, dark theme</td>
+    <td width="50%"><img src="docs/images/age-colors-korean.png" alt="Treemap colored by the age of the files, with the interface in Korean"><br>Colors by age, Korean interface</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/cleanup-hints.png" alt="Cleanup hints that explain installer leftovers and temporary files"><br>Cleanup hints with explanations</td>
+    <td width="50%"><img src="docs/images/confirm-recycle.png" alt="Confirmation that shows the item, the number of files and their size before moving them to the Recycle Bin"><br>Confirmation before anything is deleted</td>
+  </tr>
+</table>
+
+### Speed
+
+Drive C: of a GitHub `windows-2025` runner, with about 1.24 million files:
+
+| Scan | Time |
+|---|---|
+| File table (MFT), with administrator rights | 3.6 to 9 s |
+| Walking the folders | 232 to 309 s |
+
+Your drive will differ. [docs/milestones.md](docs/milestones.md) lists everything that was
+checked and measured.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| Arrow keys, `Page Up`, `Page Down`, `Home`, `End` | Move in the lists; left and right close and open folders |
+| `Enter` | Open or close a folder in the tree |
+| `Backspace` | Zoom the treemap out, or select the parent folder |
+| `F5` | Scan again |
+| `Esc` | Clear the highlight of an extension |
+| `Ctrl+C` | Copy the path |
+| `Del` | Move to the Recycle Bin, after a confirmation. Permanent deletion has no key on purpose. |
 
 ## Safety
 
@@ -109,6 +162,24 @@ cargo build --locked --release
 ```
 
 This produces `target\release\spacehawk.exe` and `target\release\hawk.exe`.
+
+### How it is put together
+
+```mermaid
+flowchart LR
+  gui["hawk-gui<br>spacehawk.exe"] --> actions["hawk-actions<br>safe deletion"]
+  gui --> scan["hawk-scan<br>MFT and folder scanners"]
+  gui --> treemap["hawk-treemap<br>layout and rendering"]
+  cli["hawk-cli<br>hawk.exe"] --> scan
+  cli --> treemap
+  actions --> platform["hawk-platform<br>all calls to Windows"]
+  scan --> platform
+  actions --> model["hawk-model<br>tree, hints, snapshots"]
+  scan --> model
+  treemap --> model
+```
+
+The two programs also use `hawk-model` and `hawk-platform` directly.
 
 ## More
 
