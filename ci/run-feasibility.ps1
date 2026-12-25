@@ -11,6 +11,11 @@
     exit code is 1 if any check FAILED, otherwise 0. A SKIP is not a failure, except
     for the boot-sector check on CI (the runner is elevated, so it must be able to run).
 
+    The Recycle Bin check runs in several folders. In the application data folders it is
+    a probe: there Windows may delete permanently instead of recycling (docs/feasibility.md,
+    section 4). A probe that finds a permanent deletion is reported as HAZARD, which is
+    listed in the summary and does not fail the run. Any other failure of a probe is FAIL.
+
     Administrator rights are not required to start this script: without them the
     boot-sector check reports SKIP by itself.
 
@@ -282,6 +287,7 @@ function Complete-Check([string]$Name, [string]$Status, [string]$Reason) {
         Write-Host '::endgroup::'
         # Outside the group, so that failures are visible without unfolding anything.
         if ($Status -eq 'FAIL') { Write-Host "::error::feasibility ${Name}: $Reason" }
+        if ($Status -eq 'HAZARD') { Write-Host "::warning::feasibility ${Name}: $Reason" }
     }
 }
 
@@ -293,7 +299,20 @@ function Start-CheckLog([string]$Name) {
     if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report -Force }
 }
 
-function Invoke-CliCheck([string]$Name, [string[]]$Arguments, [switch]$SkipIsFailure) {
+# The reason `hawk feasibility recycle` gives when the file is gone and no Recycle Bin
+# record exists for it.
+$permanentDeletionReason = 'deleted but not found in the Recycle Bin'
+
+# Turns the FAIL of a probe into HAZARD when it is the permanent deletion the probe is
+# there to find. Everything else stays as it is.
+function Resolve-ProbeVerdict([string]$Status, [string]$Reason) {
+    if ($Status -eq 'FAIL' -and $Reason.StartsWith($script:permanentDeletionReason)) {
+        return @{ Status = 'HAZARD'; Reason = "permanent deletion instead of the Recycle Bin: $Reason" }
+    }
+    return @{ Status = $Status; Reason = $Reason }
+}
+
+function Invoke-CliCheck([string]$Name, [string[]]$Arguments, [switch]$SkipIsFailure, [switch]$Probe) {
     Start-CheckLog $Name
     $status = 'FAIL'
     $reason = ''
@@ -319,12 +338,17 @@ function Invoke-CliCheck([string]$Name, [string[]]$Arguments, [switch]$SkipIsFai
         $status = 'FAIL'
         $reason = "skipped although it must run here: $reason"
     }
+    if ($Probe) {
+        $resolved = Resolve-ProbeVerdict $status $reason
+        $status = $resolved.Status
+        $reason = $resolved.Reason
+    }
     Complete-Check $Name $status $reason
 }
 
 # Runs the recycle check with standard rights. runas returns at once and hides the exit
 # code, so only the report file tells what happened.
-function Invoke-StandardRightsCheck([string]$Name) {
+function Invoke-StandardRightsCheck([string]$Name, [string]$Dir, [switch]$Probe) {
     Start-CheckLog $Name
     $status = 'SKIP'
     $reason = 'could not start a standard-rights process on this runner'
@@ -336,7 +360,9 @@ function Invoke-StandardRightsCheck([string]$Name) {
             $reason = "$exe does not exist"
         }
         else {
-            $commandLine = '"' + $exe + '" feasibility recycle --report "' + $report + '"'
+            $commandLine = '"' + $exe + '" feasibility recycle'
+            if ($Dir) { $commandLine += ' --dir "' + $Dir + '"' }
+            $commandLine += ' --report "' + $report + '"'
             # The whole command line is one argument of runas.
             $runas = Join-Path $env:SystemRoot 'System32\runas.exe'
             $process = Start-Logged $Name $runas @('/trustlevel:0x20000', $commandLine)
@@ -380,6 +406,11 @@ function Invoke-StandardRightsCheck([string]$Name) {
     catch {
         Add-Note "${Name}: $($_.Exception.Message)"
         $reason = "$reason ($($_.Exception.Message))"
+    }
+    if ($Probe) {
+        $resolved = Resolve-ProbeVerdict $status $reason
+        $status = $resolved.Status
+        $reason = $resolved.Reason
     }
     Complete-Check $Name $status $reason
 }
@@ -536,14 +567,22 @@ $facts | ForEach-Object { Write-Host $_ }
 Invoke-CliCheck 'boot-sector' @('feasibility', 'boot-sector', $Drive) -SkipIsFailure:($onCi -or $elevated)
 Invoke-CliCheck 'volume-props' @('feasibility', 'volume-props', $Drive)
 Invoke-CliCheck 'alloc-size' @('feasibility', 'alloc-size')
-Invoke-CliCheck 'recycle-elevated' @('feasibility', 'recycle')
-Invoke-StandardRightsCheck 'recycle-standard'
-# The same check in two more places. In CI run 51766080030 the file in %TEMP% was deleted
-# without a Recycle Bin record. Windows may treat a folder below the application data
-# directories differently from an ordinary user folder, and every volume has its own
-# Recycle Bin, so the location is varied to find out what decides the outcome.
+# The Recycle Bin check, by location. These must pass: an ordinary folder of the user
+# profile, with the rights of this session and with standard rights (SKIP where runas
+# cannot start such a process), and the output folder, which on CI is on another volume
+# with its own Recycle Bin.
 Invoke-CliCheck 'recycle-profile' @('feasibility', 'recycle', '--dir', $env:USERPROFILE)
+Invoke-StandardRightsCheck 'recycle-profile-standard' $env:USERPROFILE
 Invoke-CliCheck 'recycle-outdir' @('feasibility', 'recycle', '--dir', $OutDir)
+# Probes. In CI runs 51766080030 and 51766713697 a file in %TEMP% was deleted without any
+# Recycle Bin record, for an elevated and for a standard-rights process, while the same
+# call recycled a file in the profile folder. Microsoft documents that DeleteAsync with
+# StorageDeleteOption.Default deletes permanently in "an application storage location".
+# The probes record where that happens; the outcome is a finding, not a pass criterion.
+Invoke-CliCheck 'recycle-temp' @('feasibility', 'recycle') -Probe
+Invoke-StandardRightsCheck 'recycle-temp-standard' '' -Probe
+Invoke-CliCheck 'recycle-localappdata' @('feasibility', 'recycle', '--dir', $env:LOCALAPPDATA) -Probe
+Invoke-CliCheck 'recycle-roaming' @('feasibility', 'recycle', '--dir', $env:APPDATA) -Probe
 Invoke-GuiCheck 'virtual-list' 'examples\feas_virtual_list.exe' @() 30000
 Invoke-GuiCheck 'bitmap-4k' 'examples\feas_bitmap_4k.exe' @('--require-pointer') 30000
 Invoke-SmokeCheck 'spacehawk-smoke' 'spacehawk.exe'
@@ -560,12 +599,16 @@ $summary = New-Object System.Text.StringBuilder
 [void]$summary.AppendLine('## M0 feasibility checks')
 [void]$summary.AppendLine()
 if (-not $elevated) {
-    [void]$summary.AppendLine('This session is not elevated: recycle-elevated ran with standard rights.')
+    [void]$summary.AppendLine('This session is not elevated: every check ran with standard rights.')
     [void]$summary.AppendLine()
 }
 foreach ($fact in $facts) { [void]$summary.AppendLine("- $fact") }
 foreach ($note in $notes) { [void]$summary.AppendLine("- Note: $note") }
 [void]$summary.AppendLine()
+if (@($results | Where-Object { $_.Status -eq 'HAZARD' }).Count -gt 0) {
+    [void]$summary.AppendLine('HAZARD: `DeleteAsync` deleted the test file permanently instead of moving it to the Recycle Bin. This is the finding of section 4 of docs/feasibility.md and does not fail the run.')
+    [void]$summary.AppendLine()
+}
 [void]$summary.AppendLine('| Check | Status | Reason or key facts |')
 [void]$summary.AppendLine('|---|---|---|')
 foreach ($result in $results) {
@@ -605,10 +648,14 @@ $summaryPath = Join-Path $OutDir 'summary.md'
 
 Write-Host ''
 foreach ($result in $results) {
-    Write-Host ('{0,-18} {1,-4} {2}' -f $result.Name, $result.Status, $result.Reason)
+    Write-Host ('{0,-26} {1,-6} {2}' -f $result.Name, $result.Status, $result.Reason)
 }
 Write-Host "Summary written to $summaryPath"
 
+$hazards = @($results | Where-Object { $_.Status -eq 'HAZARD' })
+if ($hazards.Count -gt 0) {
+    Write-Host "$($hazards.Count) probe(s) found a permanent deletion (HAZARD, see docs/feasibility.md section 4)"
+}
 $failed = @($results | Where-Object { $_.Status -eq 'FAIL' })
 if ($failed.Count -gt 0) {
     Write-Host "$($failed.Count) check(s) FAILED"
