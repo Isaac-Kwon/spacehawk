@@ -24,6 +24,9 @@ const NEAR_START: usize = 100;
 const TICK: Duration = Duration::from_millis(100);
 const RESCROLL_TICKS: u32 = 20;
 const STEP_TICKS: u32 = 100;
+/// Auto mode keeps the window open this many ticks after the last rows were reached, so
+/// that the screenshot taken by the CI harness shows the end of the list.
+const HOLD_TICKS: u32 = 25;
 const SCROLL_API: &str = "ElementRef<ScrollView>::request_scroll_to";
 
 const EXIT_PASS: i32 = 0;
@@ -175,6 +178,8 @@ struct VirtualList {
     scroller: ElementRef<ScrollView>,
     step: Step,
     ticks: u32,
+    /// Ticks left before the window closes, once the end of the list has been reached.
+    hold: Option<u32>,
 }
 
 impl VirtualList {
@@ -267,9 +272,14 @@ impl VirtualList {
                     self.begin_scroll(Step::End, context);
                 }
             }
-            Step::End => {
-                if let Some(reached) = self.poll_scroll(context) {
-                    lock(&FACTS).end.reached = Some(reached);
+            Step::End => match self.hold {
+                None => {
+                    if let Some(reached) = self.poll_scroll(context) {
+                        lock(&FACTS).end.reached = Some(reached);
+                        self.hold = Some(HOLD_TICKS);
+                    }
+                }
+                Some(0) => {
                     self.enter(Step::Done);
                     let code = finish(self.config, None);
                     if !context.close_window() {
@@ -277,7 +287,8 @@ impl VirtualList {
                     }
                     return;
                 }
-            }
+                Some(left) => self.hold = Some(left - 1),
+            },
         }
         schedule_tick(context);
     }
@@ -318,6 +329,7 @@ impl Component for VirtualList {
             scroller: ElementRef::new(),
             step: Step::Startup,
             ticks: 0,
+            hold: None,
         };
         list.enter(Step::FirstRows);
         schedule_tick(context);
