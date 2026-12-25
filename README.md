@@ -21,6 +21,7 @@
   <a href="#features">Features</a> ·
   <a href="#safety">Safety</a> ·
   <a href="#command-line">Command line</a> ·
+  <a href="#ai-clients-mcp">AI clients</a> ·
   <a href="#known-limits">Known limits</a> ·
   <a href="#build">Build</a>
 </p>
@@ -66,6 +67,7 @@ A zip file with both programs and all earlier versions are under
 | **Basket** | Collect items from the lists and delete them together. Nothing gets into the basket by itself. |
 | **Snapshots** | Save a scan and later see what has grown or shrunk since. Snapshots stay on your computer, in `%LOCALAPPDATA%\spacehawk\snapshots`. |
 | **Export** | CSV or JSON. |
+| **For AI clients** | [`hawk mcp`](#ai-clients-mcp) lets Claude and other MCP clients look at your drives. They can only read. |
 
 The hints and lists only inform; you decide what to delete.
 
@@ -148,6 +150,7 @@ No WinDirStat or Space Investigator source code or icons are used.
 | `hawk snapshot <PATH> --out <file>` | Save a scan |
 | `hawk diff <OLD> <NEW>` | Compare two snapshots, or a snapshot with a folder as it is now |
 | `hawk export <PATH> --csv <file>` (or `--json <file>`) | Write the results to a file |
+| `hawk mcp [--allow <PATH>]` | Let an AI client look at your drives, see [below](#ai-clients-mcp) |
 | `hawk reconcile <DRIVE>` | Compare a scan with the used space that Windows reports |
 | `hawk compare <DRIVE>` | Scan in both ways and explain the differences |
 
@@ -167,6 +170,44 @@ To complete commands and options with the Tab key, add this line to your PowerSh
 ```powershell
 hawk completions powershell | Out-String | Invoke-Expression
 ```
+
+## AI clients (MCP)
+
+`hawk mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. With it you can
+ask an AI client such as Claude "What fills my C drive?" or "What has grown since my last
+snapshot?". The client starts `hawk.exe` itself; there is nothing to keep running.
+
+**Claude Desktop**: open Settings, Developer, Edit Config, add this with the path of your
+`hawk.exe`, and restart Claude:
+
+```json
+{
+  "mcpServers": {
+    "spacehawk": {
+      "command": "C:\\Tools\\hawk.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Claude Code**: `claude mcp add --scope user spacehawk -- C:\Tools\hawk.exe mcp`
+
+| Tools | Purpose |
+|---|---|
+| `list_drives`, `scan`, `scan_status`, `close_scan` | Drives, and scans that run in the background |
+| `list_folder`, `largest_files`, `search`, `file_types` | Look around in a finished scan |
+| `cleanup_hints`, `old_files`, `build_output`, `empty_folders` | What may be worth cleaning up, with explanations |
+| `list_snapshots`, `compare_snapshot` | What has changed since a snapshot that you saved |
+
+- **It only reads.** There is no tool that deletes, moves or writes. You delete things yourself.
+- **Names leave your computer.** The names, sizes and dates that a tool returns go to the AI
+  service of your client. File contents are never read. To limit scans to some folders, use
+  `"args": ["mcp", "--allow", "D:\\Projects"]`; `--allow` can be repeated.
+- Network folders and links are refused, and network drives unless you allow them.
+- Exact sizes and fast scans of whole drives need administrator rights, which `hawk.exe` has only
+  if the client runs with them. Without them, sizes are estimates, and scanning a drive takes
+  minutes.
 
 ## Known limits
 
@@ -205,6 +246,8 @@ flowchart LR
   gui --> treemap["hawk-treemap<br>layout and rendering"]
   cli["hawk-cli<br>hawk.exe"] --> scan
   cli --> treemap
+  cli --> mcp["hawk-mcp<br>MCP server"]
+  mcp --> scan
   actions --> platform["hawk-platform<br>all calls to Windows"]
   scan --> platform
   actions --> model["hawk-model<br>tree, search, hints, snapshots"]

@@ -166,6 +166,7 @@ hawk scan <PATH> [--mft|--walk]
 hawk tree <PATH> [--depth N] [--top N] [--min SIZE] [--files]
 hawk find <PATH> <QUERY> [--files|--folders] [--top N]
 hawk drives
+hawk mcp [--allow <PATH>]...
 hawk types|info|hints|empty <PATH>
 hawk compare <DRIVE>
 hawk old <PATH> [--days N] [--top N]
@@ -177,6 +178,7 @@ hawk reconcile <DRIVE> [--report <path>]
 spacehawk --smoke <DIR> --report <path> [--auto-exit-ms N]
 ci/run-gui.ps1
 ci/check-cli.ps1 [-BinDir target\release]
+ci/check-mcp.ps1 [-BinDir target\release]
 hawk feasibility boot-sector <DRIVE> [--report <path>]
 hawk feasibility volume-props <DRIVE> [--report <path>]
 hawk feasibility recycle [--dir <dir>] [--report <path>]
@@ -202,6 +204,7 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 | `crates/hawk-actions` | Recycle Bin, deletion, Explorer integration, safety checks | No `windows` crate and no `Command`; goes through `hawk-platform` |
 | `crates/hawk-platform` | Volume reads, WinRT calls, launching programs, the files of the application (`app_files`) | The only crate that may use `windows`, open volumes or (besides `xtask`) use `std::process::Command` |
 | `crates/hawk-cli` | `hawk`: scanning, export, benchmarking, feasibility | No UI crates |
+| `crates/hawk-mcp` | The MCP server behind `hawk mcp`: JSON parser, protocol, access rules, background scans, tools | Read-only: no tool may delete, move, write or save a snapshot. Never print to standard output. Names from the disk go through `output::clean` |
 | `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
 | `crates/hawk-gui/assets` | Our own logo: `spacehawk.svg` (title bar, README) and `spacehawk.ico`, rendered from it in 8 sizes; `build.rs` puts the `.ico` into `spacehawk.exe` | Change both files together |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |

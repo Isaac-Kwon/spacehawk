@@ -204,6 +204,22 @@ matches a part of the name, with * or ? the whole name, and with \\ or / the pat
         options: &[TOP, MFT, WALK, JSON],
     },
     Entry {
+        name: "mcp",
+        group: Group::Everyday,
+        syntax: &["[--allow <PATH>]..."],
+        summary: "Let an AI client such as Claude look at your drives (MCP server)",
+        details: "\
+The client starts this itself and talks to it over standard input and output (Model Context
+Protocol); nothing listens on a network. It can scan and list, and nothing else: there is no
+tool that deletes, moves or writes. The names and sizes that it finds go to the AI service that
+the client uses. --allow may be given several times.",
+        options: &[option(
+            "--allow",
+            "<PATH>",
+            "Only scan this folder and what is in it (default: every local folder)",
+        )],
+    },
+    Entry {
         name: "snapshot",
         group: Group::Everyday,
         syntax: &["<PATH> --out <file> [--force]"],

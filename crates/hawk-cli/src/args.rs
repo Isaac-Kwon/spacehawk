@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use hawk_platform::DriveLetter;
 
 use crate::{
-    builds_cmd, diff_cmd, drives_cmd, empty_cmd, find_cmd, help, old_cmd, snapshot_cmd, tree_cmd,
-    types_cmd,
+    builds_cmd, diff_cmd, drives_cmd, empty_cmd, find_cmd, help, mcp_cmd, old_cmd, snapshot_cmd,
+    tree_cmd, types_cmd,
 };
 
 /// Rows `scan` prints when `--top` is not given.
@@ -115,6 +115,9 @@ pub enum Command {
     Old(old_cmd::Args),
     Find(find_cmd::Args),
     Drives,
+    Mcp {
+        allowed: Vec<PathBuf>,
+    },
     Tree(tree_cmd::Args),
     Types(types_cmd::Args),
     Builds(builds_cmd::Args),
@@ -179,6 +182,9 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "old" => old_cmd::parse(rest).map(Command::Old),
         [name, rest @ ..] if name == "find" => find_cmd::parse(rest).map(Command::Find),
         [name, rest @ ..] if name == "drives" => drives_cmd::parse(rest).map(|()| Command::Drives),
+        [name, rest @ ..] if name == "mcp" => {
+            mcp_cmd::parse(rest).map(|allowed| Command::Mcp { allowed })
+        }
         [name, rest @ ..] if name == "tree" => tree_cmd::parse(rest).map(Command::Tree),
         [name, rest @ ..] if name == "types" => types_cmd::parse(rest).map(Command::Types),
         [name, rest @ ..] if name == "builds" => builds_cmd::parse(rest).map(Command::Builds),

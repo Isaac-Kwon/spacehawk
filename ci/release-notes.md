@@ -7,15 +7,12 @@ tool; the zip file holds both.
 - The programs are not signed, so Windows SmartScreen may warn before the first start. Compare
   the file with `SHA256SUMS.txt` if in doubt.
 
-New in the command line tool `hawk`; the application is unchanged:
+New: `hawk mcp`, an MCP server for AI clients such as Claude Desktop and Claude Code. Ask "What
+fills my C drive?", and the client scans and looks around with 14 tools: folders, largest files,
+search, kinds of files, cleanup hints, old files, build output, empty folders and changes since a
+snapshot.
 
-- **`--json`** for `scan`, `tree`, `find`, `types`, `drives`, `info`, `hints`, `old`, `builds`,
-  `empty` and `diff`: one JSON object, ready for `ConvertFrom-Json` in PowerShell.
-- **`hawk tree`**: the folders as an indented tree, the largest first, with `--depth`, `--top`,
-  `--min 500M` and `--files`.
-- **`hawk drives`**: the drives with their capacity and free space.
-- **Help** for each command with `hawk help <command>`, a suggestion after a mistyped command, and
-  `hawk --version`.
-- **Tab completion** in PowerShell; `hawk help completions` explains how to turn it on.
-
-`hawk` still only reads and never deletes your files.
+- It only reads. No tool deletes, moves or writes anything.
+- The names and sizes it returns go to the AI service of your client. `--allow <PATH>` limits it to
+  some folders.
+- [How to set it up](https://github.com/Isaac-Kwon/spacehawk#ai-clients-mcp)

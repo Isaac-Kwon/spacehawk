@@ -19,3 +19,4 @@ hawk-model = { workspace = true }
 hawk-scan = { workspace = true }
 hawk-treemap = { workspace = true }
 hawk-platform = { workspace = true }
+hawk-mcp = { workspace = true }

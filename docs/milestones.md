@@ -109,6 +109,26 @@ Added in 0.1.3.
   hyphens alone it does not ask the script.
 - `files` and `folders` of `scan` leave out links; those of an entry count them.
 
+## MCP server
+
+Added in 0.1.4: `hawk mcp`, for AI clients. Protocol versions 2024-11-05 to 2026-07-28.
+
+| Part | What was checked | Result |
+|---|---|---|
+| Protocol | both generations of the protocol, cancelling, progress, damaged input; answers compared with the published JSON schemas; the official Python client 2.4.1 (Linux) | PASS |
+| Access | Windows path rules as text on every system: network and device paths, streams, device names, `--allow`; links on disk | PASS |
+| Tools | against made-up trees; 2 million synthetic files: at most 1.7 s for a tool (release build, Linux container) | PASS |
+| On Windows | `ci/check-mcp.ps1` talks to `hawk.exe`, with a network drive | see CI |
+
+Limits:
+
+- At most 2 scans run and 4 results stay in memory, together about 1 GiB; the oldest is dropped.
+- A comparison shows one folder level for each call.
+- With `--allow`, letters outside ASCII must be written as in the allowed folder, and short names
+  such as `PROGRA~1` are refused.
+- A folder that is replaced by a link between the check and the scan goes unnoticed.
+- Not tested: the desktop clients of AI services on a real PC.
+
 ## Known limits
 
 - **The walker overestimates files that Windows compresses transparently** (Compact OS). They

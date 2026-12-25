@@ -19,6 +19,7 @@ mod help;
 mod hints_cmd;
 mod info_cmd;
 mod json_out;
+mod mcp_cmd;
 mod old_cmd;
 mod reconcile_cmd;
 mod report;
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments, json),
         Ok(Command::Empty(arguments)) => empty_cmd::run(&arguments, json),
         Ok(Command::Drives) => drives_cmd::run(json),
+        Ok(Command::Mcp { allowed }) => mcp_cmd::run(&allowed),
         Ok(Command::Tree(arguments)) => tree_cmd::run(&arguments, json),
         Ok(Command::Types(arguments)) => types_cmd::run(&arguments, json),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),

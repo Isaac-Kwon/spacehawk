@@ -6,13 +6,14 @@ members = [
     "crates/hawk-treemap",
     "crates/hawk-actions",
     "crates/hawk-platform",
+    "crates/hawk-mcp",
     "crates/hawk-cli",
     "crates/hawk-gui",
     "xtask",
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -31,6 +32,7 @@ hawk-scan = { path = "crates/hawk-scan" }
 hawk-treemap = { path = "crates/hawk-treemap" }
 hawk-platform = { path = "crates/hawk-platform" }
 hawk-actions = { path = "crates/hawk-actions" }
+hawk-mcp = { path = "crates/hawk-mcp" }
 
 # External crates: the complete allowlist (KICKOFF section 4). All from microsoft/windows-rs,
 # all pinned with `=`, all upgraded together. Never enable a `Win32_*` feature.
