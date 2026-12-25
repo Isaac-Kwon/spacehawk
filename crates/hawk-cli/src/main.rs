@@ -6,6 +6,7 @@ mod args;
 mod bench;
 mod check_sizes;
 mod feasibility;
+mod reconcile_cmd;
 mod report;
 mod scan_cmd;
 
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
             sample,
             report,
         }) => check_sizes::run(&path, sample, report.as_deref()),
+        Ok(Command::Reconcile { drive, report }) => reconcile_cmd::run(drive, report.as_deref()),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
         Err(message) => {
             let _ = write!(io::stderr(), "hawk: {message}\n\n{}", args::USAGE);

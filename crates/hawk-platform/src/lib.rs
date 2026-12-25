@@ -9,12 +9,14 @@
 //! return [`PlatformError::Unsupported`] elsewhere.
 
 pub mod drive;
+pub mod drives;
 pub mod error;
 pub mod fs;
 pub mod launch;
 pub mod path;
 pub mod recycle_bin;
 pub mod volume;
+pub mod vss;
 pub mod winrt;
 
 pub use drive::DriveLetter;

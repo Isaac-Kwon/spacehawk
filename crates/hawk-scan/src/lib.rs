@@ -16,12 +16,13 @@
 pub mod bytes;
 pub mod estimate;
 pub mod ntfs;
+pub mod reconcile;
 pub mod source;
 pub mod walker;
 
 mod scan;
 
 pub use scan::{
-    CancelToken, Progress, ScanError, ScanOptions, ScanResult, ScanStats, Scanner, Skipped,
-    join_results,
+    CancelToken, NtfsSummary, Progress, ScanError, ScanOptions, ScanResult, ScanStats, Scanner,
+    Skipped, join_results,
 };
