@@ -80,8 +80,77 @@ function Save-Screenshot([string]$Path) {
     }
 }
 
+# Parks the cursor in the bottom right corner. A window that opens under a resting cursor
+# can receive pointer events by itself; the bitmap check would then finish before the
+# sweep and before the screenshot, and would prove nothing about real movement.
+function Move-CursorAway {
+    if (-not $script:desktopAvailable) { return }
+    try {
+        $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        [System.Windows.Forms.Cursor]::Position =
+            New-Object System.Drawing.Point(($bounds.Right - 1), ($bounds.Bottom - 1))
+    }
+    catch {
+        Add-Note "Moving the cursor failed: $($_.Exception.Message)"
+    }
+}
+
+# Real mouse input for the pointer check.
+#
+# Placing the cursor with Cursor.Position alone is not enough: in the first CI run the
+# 4K bitmap window was on screen under the moving cursor and WinUI still reported zero
+# pointer events, because no input event is generated when no mouse device moved.
+#
+# Windows.UI.Input.Preview.Injection.InputInjector is the documented WinRT class for
+# injecting input. It is used here through PowerShell's built-in WinRT projection: a safe
+# WinRT call, with no P/Invoke signature and no compiled source in this repository.
+$mouseInjector = $null
+$mouseInfoType = $null
+$mouseMoveOption = $null
+if ($desktopAvailable) {
+    try {
+        $injectorType = [Windows.UI.Input.Preview.Injection.InputInjector, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $mouseInfoType = [Windows.UI.Input.Preview.Injection.InjectedInputMouseInfo, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $mouseOptionsType = [Windows.UI.Input.Preview.Injection.InjectedInputMouseOptions, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $mouseMoveOption = [Enum]::Parse($mouseOptionsType, 'Move')
+        $mouseInjector = $injectorType::TryCreate()
+        if ($null -eq $mouseInjector) {
+            Add-Note 'InputInjector.TryCreate returned nothing: no mouse input can be injected, pointer checks will fail'
+        }
+        else {
+            Add-Note 'Mouse input is injected with the WinRT InputInjector'
+        }
+    }
+    catch {
+        $mouseInjector = $null
+        Add-Note "WinRT InputInjector is not available, pointer checks will fail: $($_.Exception.Message)"
+    }
+}
+$mouseInjectionFailed = $false
+
+# Injects one relative mouse move. Failures are noted once and then ignored.
+function Send-MouseMove([int]$DeltaX, [int]$DeltaY) {
+    if ($null -eq $script:mouseInjector -or $script:mouseInjectionFailed) { return }
+    try {
+        $info = [Activator]::CreateInstance($script:mouseInfoType)
+        $info.MouseOptions = $script:mouseMoveOption
+        $info.DeltaX = $DeltaX
+        $info.DeltaY = $DeltaY
+        $listType = [System.Collections.Generic.List`1].MakeGenericType($script:mouseInfoType)
+        $list = [Activator]::CreateInstance($listType)
+        $list.Add($info)
+        $script:mouseInjector.InjectMouseInput($list)
+    }
+    catch {
+        $script:mouseInjectionFailed = $true
+        Add-Note "Injecting mouse input failed: $($_.Exception.Message)"
+    }
+}
+
 # Moves the cursor in small steps over the whole primary screen, pass after pass, until
-# the time is up or the process exits. Managed API only.
+# the time is up or the process exits. At every point the cursor is placed with the
+# managed Cursor API and then nudged with injected input, which is what produces the
+# pointer events.
 function Invoke-CursorSweep([System.Diagnostics.Process]$Process, [double]$Seconds) {
     if (-not $script:desktopAvailable) { return }
     try {
@@ -93,6 +162,8 @@ function Invoke-CursorSweep([System.Diagnostics.Process]$Process, [double]$Secon
                 for ($x = $bounds.Left + 20 + $offset; $x -lt $bounds.Right; $x += 40) {
                     if ($Process.HasExited -or $watch.Elapsed.TotalSeconds -ge $Seconds) { break sweep }
                     [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($x, $y)
+                    Send-MouseMove 3 2
+                    Send-MouseMove -3 -2
                     Start-Sleep -Milliseconds 10
                 }
             }
@@ -128,7 +199,14 @@ function Start-Logged([string]$Name, [string]$Exe, [string[]]$Arguments) {
     }
     $process = Start-Process @parameters
     # Without touching Handle now, ExitCode stays empty after the process has ended.
-    $null = $process.Handle
+    try {
+        $null = $process.Handle
+    }
+    catch {
+        # A very fast program can be gone already. That must not fail the check: the
+        # report still decides it.
+        Add-Note "${Name}: the process ended before its handle was opened, the exit code may be unknown"
+    }
     return $process
 }
 
@@ -312,10 +390,16 @@ function Invoke-GuiCheck([string]$Name, [string]$Exe, [string[]]$Arguments, [int
         $report = Join-Path $script:OutDir "$Name.txt"
         $commandArguments = @('--auto-exit-ms', "$AutoExitMs") + $Arguments + @('--report', $report)
         $limitMs = $AutoExitMs + 45000
+        Move-CursorAway
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $process = Start-Logged $Name (Join-Path $script:BinDir $Exe) $commandArguments
 
-        [void]$process.WaitForExit(4000)
+        # A check can pass and exit within a second or two. This screenshot is overwritten
+        # while the process lives, so it shows the window as late as possible.
+        while ($watch.ElapsedMilliseconds -lt 3500 -and -not $process.WaitForExit(750)) {
+            Save-Screenshot (Join-Path $script:OutDir "$Name-early.png")
+        }
+        [void]$process.WaitForExit([int][Math]::Max(0, 4000 - $watch.ElapsedMilliseconds))
         Save-Screenshot (Join-Path $script:OutDir "$Name-1.png")
         Invoke-CursorSweep $process 12
         Save-Screenshot (Join-Path $script:OutDir "$Name-2.png")

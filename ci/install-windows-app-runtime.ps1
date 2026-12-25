@@ -31,7 +31,10 @@ $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 
 function Get-FrameworkPackage {
     @(Get-AppxPackage -Name '*WindowsAppRuntime*' |
-        Where-Object { $_.PackageFamilyName -eq $family -and "$($_.Architecture)" -eq 'X64' })
+        Where-Object {
+            $_.PackageFamilyName -eq $family -and "$($_.Architecture)" -eq 'X64' -and
+            [version]$_.Version -ge [version]$Version
+        })
 }
 
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
@@ -101,7 +104,7 @@ if ($registered.Count -eq 0) {
     if ($null -ne $installError) {
         $detail = " Add-AppxPackage error: $($installError.Exception.Message)"
     }
-    throw "No x64 package of family $family is registered after installation.$detail"
+    throw "No x64 package of family $family, version $Version or later, is registered after installation.$detail"
 }
 
 Write-Host "Windows App Runtime registered: $($registered[0].PackageFullName)"
