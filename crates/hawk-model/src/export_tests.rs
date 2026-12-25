@@ -607,3 +607,25 @@ fn write_errors_are_returned() {
     let json = write_json(&tree, &options, &mut Full).map_err(|error| error.kind());
     assert_eq!(json, Err(io::ErrorKind::StorageFull));
 }
+
+#[test]
+fn joined_trees_export_the_paths_of_their_parts() {
+    let part = |drive: &str| {
+        let mut tree = Tree::new(&wide(drive));
+        let root = tree.root();
+        add(&mut tree, root, &wide("data"), NodeKind::Dir, 0);
+        tree
+    };
+    let tree = Tree::join(&wide("both"), &[part("C:\\"), part("D:\\")]).expect("join");
+    let options = ExportOptions {
+        separator: '\\',
+        ..ExportOptions::default()
+    };
+    let mut paths = Vec::new();
+    for_each_row(&tree, &options, |row| {
+        paths.push(lossy_wtf8(row.path).into_owned());
+        Ok(())
+    })
+    .expect("rows");
+    assert_eq!(paths, ["C:\\", "C:\\data", "D:\\", "D:\\data"]);
+}

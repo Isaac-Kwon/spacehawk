@@ -83,12 +83,8 @@ macro_rules! texts {
 texts! {
     // General
     AppName: "spacehawk", "spacehawk";
-    Ok: "확인", "OK";
     Cancel: "취소", "Cancel";
     Close: "닫기", "Close";
-    Yes: "예", "Yes";
-    No: "아니요", "No";
-    Unknown: "알 수 없음", "Unknown";
     DoNotShowAgain: "다시 표시 안 함", "Don't show this again";
 
     // Top bar
@@ -115,13 +111,9 @@ texts! {
     OpenTerminal: "터미널에서 열기", "Open in Terminal";
     MoveToRecycleBin: "휴지통으로 이동", "Move to Recycle Bin";
     DeletePermanently: "영구 삭제", "Delete permanently";
-    Expand: "펼치기", "Expand";
-    Collapse: "접기", "Collapse";
     ZoomIn: "확대", "Zoom in";
     ZoomOut: "축소", "Zoom out";
     ZoomReset: "전체 보기", "Show everything";
-    GoUp: "상위 폴더로", "Up one level";
-    HighlightExtension: "이 확장자 강조", "Highlight this extension";
     ClearHighlight: "강조 해제", "Clear highlight";
     ShowFreeSpace: "여유 공간 표시", "Show free space";
     ShowUnexplained: "확인되지 않은 공간 표시", "Show unexplained space";
@@ -146,7 +138,6 @@ texts! {
     ColumnFiles: "파일 수", "Files";
     ColumnModified: "수정한 날짜(UTC)", "Modified (UTC)";
     ColumnExtension: "확장자", "Extension";
-    ColumnColor: "색", "Color";
     ColumnPath: "경로", "Path";
     NoExtension: "(확장자 없음)", "(no extension)";
     SortedAscending: "오름차순", "sorted ascending";
@@ -158,7 +149,6 @@ texts! {
     MarkUnreadable: "읽을 수 없음", "Unreadable";
     MarkSparse: "스파스", "Sparse";
     MarkCompressed: "압축됨", "Compressed";
-    MarkEstimated: "추정치", "Estimated";
 
     // Filter
     Filter: "필터", "Filter";
@@ -196,6 +186,7 @@ texts! {
         "This kind of scan estimates sizes on disk and counts hard links more than once. Scanning a whole NTFS drive with administrator rights gives exact values.";
     FellBack: "MFT를 읽을 수 없어 폴더를 하나씩 검사했습니다.", "The MFT could not be read, so the folders were scanned one by one.";
     SkippedFolders: "건너뛴 폴더 {0}개", "{0} folders skipped";
+    UnreadEntries: "읽지 못한 항목 {0}개", "{0} entries could not be read";
     SkippedTitle: "건너뛴 폴더", "Skipped folders";
     SkippedHelp: "이 폴더의 내용은 합계에 포함되지 않았습니다.", "The contents of these folders are not included in the totals.";
     SkippedDenied: "액세스 거부됨", "Access denied";
@@ -268,7 +259,6 @@ texts! {
     LineNtfsMetadata: "NTFS 메타데이터", "NTFS metadata";
     LineAccessDenied: "액세스가 거부된 폴더", "Access denied";
     LineShadowCopies: "섀도 복사본", "Shadow copies";
-    LineOther: "기타", "Other";
     Measured: "측정값", "Measured";
     EstimatedValue: "추정치", "Estimated";
     Unidentified: "확인 불가", "Unidentified";

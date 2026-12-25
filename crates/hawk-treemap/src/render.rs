@@ -112,8 +112,9 @@ struct Surface {
 /// Height of the ridge of the first level, and the factor from each level to the next.
 const RIDGE: f64 = 0.5;
 const RIDGE_FACTOR: f64 = 0.75;
-/// Ambient light; the rest up to 1 is reflected light.
-const AMBIENT: f32 = 40.0 / 255.0;
+/// Ambient light; the rest up to 1 is reflected light. More than the 40 of the paper, with
+/// which the shaded sides of large folders were almost black.
+const AMBIENT: f32 = 96.0 / 255.0;
 /// Direction of the light, (1, 2, 10) normalised.
 const LIGHT: [f32; 3] = [0.097_59, 0.195_18, 0.975_9];
 

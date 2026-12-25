@@ -233,7 +233,12 @@ fn for_each_row(
 
     let mut separator = [0_u8; 4];
     let separator: &[u8] = options.separator.encode_utf8(&mut separator).as_bytes();
+    // The root of several joined scans is a label, not a folder.
+    let is_label = |id: NodeId| tree.is_joined() && id == tree.root();
     let push = |path: &mut Vec<u8>, id: NodeId| {
+        if is_label(id) {
+            return;
+        }
         // A root such as `C:\` already ends with a separator.
         if !path.is_empty() && !path.ends_with(separator) {
             path.extend_from_slice(separator);
@@ -261,7 +266,7 @@ fn for_each_row(
         if is_folder || selected {
             let before = path.len();
             push(&mut path, current);
-            if selected {
+            if selected && !is_label(current) {
                 write(&Row {
                     tree,
                     id: current,

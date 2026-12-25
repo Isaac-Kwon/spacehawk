@@ -272,6 +272,8 @@ try {
     }
 
     Invoke-GuiSmoke 'smoke-program-files' $LargeDir 240000
+    # A whole drive goes through the MFT scanner and shows the space reconciliation.
+    Invoke-GuiSmoke 'smoke-drive' "$env:SystemDrive\" 240000
 }
 finally {
     # Only the folder this run created is removed.

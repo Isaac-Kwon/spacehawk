@@ -574,8 +574,6 @@ pub(crate) enum Action {
     SetShowUnexplained(bool),
     /// The panel borders were moved.
     SetPanels(Panels),
-    /// A column border was moved.
-    SetColumnWidth(Column, u16),
 
     /// The drives of this computer.
     DrivesListed(Vec<DriveInfo>),
@@ -1095,10 +1093,6 @@ impl AppState {
             }
             Action::SetPanels(panels) => {
                 self.settings.panels = panels.clamped();
-                self.save_settings()
-            }
-            Action::SetColumnWidth(column, width) => {
-                self.settings.columns.set(column, width);
                 self.save_settings()
             }
 

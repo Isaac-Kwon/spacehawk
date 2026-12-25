@@ -17,6 +17,9 @@ use crate::{CancelToken, ScanStats};
 
 /// Record number of the root folder.
 const ROOT_RECORD: u64 = 5;
+/// On disk this bit says that the file has extended attributes. Directory listings use the
+/// same value for "recall on open", so it must not be passed on.
+const HAS_EXTENDED_ATTRIBUTES: u32 = attr::RECALL_ON_OPEN;
 /// Records below this number belong to NTFS itself (apart from the root folder).
 const FIRST_USER_RECORD: u64 = 24;
 /// Name of the folder for entries whose folder does not exist.
@@ -177,16 +180,16 @@ fn record_of(batch: &Batch, entry: &Entry) -> u64 {
 
 /// Whether the contents are only online: Windows says so in the attributes, or it is a
 /// cloud placeholder without a single cluster.
-fn is_online_only(entry: &Entry) -> bool {
+fn is_online_only(entry: &Entry, attributes: u32) -> bool {
     let empty = entry.logical > 0 && entry.allocated == 0 && !entry.traits.has(Traits::RESIDENT);
-    entry.attributes & ONLINE_ONLY_ATTRIBUTES != 0 || (entry.traits.has(Traits::CLOUD) && empty)
+    attributes & ONLINE_ONLY_ATTRIBUTES != 0 || (entry.traits.has(Traits::CLOUD) && empty)
 }
 
 /// The flags and Windows attributes of an entry, as the directory walker reports them.
 fn describe(entry: &Entry) -> (NodeFlags, u32) {
     let traits = entry.traits;
     let mut flags = traits.node_flags();
-    let mut attributes = entry.attributes;
+    let mut attributes = entry.attributes & !HAS_EXTENDED_ATTRIBUTES;
     if traits.has(Traits::DIR) {
         // The folder bit is not stored in `$STANDARD_INFORMATION`.
         attributes |= attr::DIRECTORY;
@@ -199,7 +202,7 @@ fn describe(entry: &Entry) -> (NodeFlags, u32) {
                 flags = flags.union(flag);
             }
         }
-        if is_online_only(entry) {
+        if is_online_only(entry, attributes) {
             flags = flags.union(NodeFlags::ONLINE_ONLY);
         }
     }

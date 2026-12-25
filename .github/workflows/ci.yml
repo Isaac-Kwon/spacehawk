@@ -172,15 +172,30 @@ jobs:
         continue-on-error: true
         run: cargo test --locked $PACKAGES
 
+      # KICKOFF section 10: images made by mkntfs. Nothing is installed for this; without
+      # the ntfs-3g tools the step only warns.
+      - name: MFT scanner on real NTFS images
+        id: images
+        continue-on-error: true
+        run: |
+          export PATH="$PATH:/usr/sbin:/sbin"
+          if command -v mkntfs ntfscp ntfsls ntfsinfo; then
+            bash ci/make-ntfs-images.sh "$RUNNER_TEMP/ntfs"
+            SPACEHAWK_NTFS_IMAGES="$RUNNER_TEMP/ntfs" cargo test --locked -p hawk-scan --test mft_real_images -- --nocapture
+          else
+            echo "::warning::The ntfs-3g tools are missing on this runner; the image test was skipped."
+          fi
+
       - name: Gate
         if: ${{ !cancelled() }}
         env:
           CLIPPY: ${{ steps.clippy.outcome }}
           TEST: ${{ steps.test.outcome }}
+          IMAGES: ${{ steps.images.outcome }}
         run: |
-          echo "clippy=$CLIPPY test=$TEST"
-          if [[ "$CLIPPY" == failure || "$TEST" == failure ]]; then
-            echo "::error::Failed: clippy=$CLIPPY test=$TEST"
+          echo "clippy=$CLIPPY test=$TEST images=$IMAGES"
+          if [[ "$CLIPPY" == failure || "$TEST" == failure || "$IMAGES" == failure ]]; then
+            echo "::error::Failed: clippy=$CLIPPY test=$TEST images=$IMAGES"
             exit 1
           fi
 

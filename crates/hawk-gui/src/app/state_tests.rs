@@ -43,7 +43,7 @@ fn new_state() -> AppState {
 }
 
 /// Does what a worker would do for the effects that only compute.
-fn answer(effect: Effect) -> Result<Action, Effect> {
+fn answer(effect: Effect) -> Result<Action, Box<Effect>> {
     Ok(match effect {
         Effect::Adopt {
             ticket,
@@ -103,7 +103,7 @@ fn answer(effect: Effect) -> Result<Action, Effect> {
                 plan: hawk_actions::plan(targets, how),
             }
         }
-        other => return Err(other),
+        other => return Err(Box::new(other)),
     })
 }
 
@@ -113,7 +113,7 @@ fn settle(state: &mut AppState, mut effects: Vec<Effect>) -> Vec<Effect> {
     while let Some(effect) = effects.pop() {
         match answer(effect) {
             Ok(action) => effects.extend(state.handle(action)),
-            Err(other) => left.push(other),
+            Err(other) => left.push(*other),
         }
     }
     left

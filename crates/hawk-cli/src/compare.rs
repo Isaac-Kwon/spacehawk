@@ -198,9 +198,62 @@ struct FolderDifference {
     main: (Cause, i128),
 }
 
+/// Entries whose metadata the scanners report differently. Deleting refuses an entry whose
+/// scanned metadata is not what a directory listing says, so these should be few.
+#[derive(Debug, Default)]
+struct Metadata {
+    compared: u64,
+    modified: u64,
+    created: u64,
+    attributes: u64,
+    /// Every attribute bit that differed somewhere.
+    attribute_bits: u32,
+    /// In the tree of the MFT scan.
+    examples: Vec<(NodeId, u32, u32)>,
+}
+
+impl Metadata {
+    const EXAMPLES: usize = 5;
+    /// "Normal" only means that no other bit is set.
+    const NORMAL: u32 = 0x80;
+
+    fn add(&mut self, mft: &Tree, walk: &Tree, ours: NodeId, theirs: NodeId) {
+        self.compared += 1;
+        self.modified += u64::from(mft.modified(ours) != walk.modified(theirs));
+        self.created += u64::from(mft.created(ours) != walk.created(theirs));
+        let (own, other) = (mft.attributes(ours), walk.attributes(theirs));
+        let bits = (own ^ other) & !Self::NORMAL;
+        if bits != 0 {
+            self.attributes += 1;
+            self.attribute_bits |= bits;
+            if self.examples.len() < Self::EXAMPLES {
+                self.examples.push((ours, own, other));
+            }
+        }
+    }
+
+    fn describe(&self, mft: &Tree, report: &mut Report) {
+        report.add("metadata_compared", self.compared);
+        report.add("metadata_modified_differs", self.modified);
+        report.add("metadata_created_differs", self.created);
+        report.add("metadata_attributes_differ", self.attributes);
+        report.add(
+            "metadata_attribute_bits",
+            format_args!("{:#x}", self.attribute_bits),
+        );
+        for &(id, own, other) in &self.examples {
+            report.raw(&format!(
+                "attributes: MFT {own:#x}, walker {other:#x}  {}",
+                printable(&mft.path_lossy(id, '\\'))
+            ));
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Comparison {
     total: Tally,
+    metadata: Metadata,
     /// Difference of the totals of both trees.
     expected: i128,
     /// Largest first.
@@ -209,10 +262,19 @@ struct Comparison {
 
 fn compare(mft: &Tree, walk: &Tree, cluster: u64) -> Comparison {
     let mut total = Tally::default();
+    let mut metadata = Metadata::default();
     let mut folders = Vec::new();
     let mut pending = vec![(mft.root(), walk.root())];
     while let Some((ours, theirs)) = pending.pop() {
-        let tally = compare_folder(mft, walk, cluster, (ours, theirs), &mut pending);
+        metadata.add(mft, walk, ours, theirs);
+        let tally = compare_folder(
+            mft,
+            walk,
+            cluster,
+            (ours, theirs),
+            &mut pending,
+            &mut metadata,
+        );
         if let Some(main) = tally.main().filter(|_| tally.gross() > 0) {
             folders.push(FolderDifference {
                 folder: ours,
@@ -226,6 +288,7 @@ fn compare(mft: &Tree, walk: &Tree, cluster: u64) -> Comparison {
     folders.sort_by_key(|difference| (std::cmp::Reverse(difference.gross), difference.folder));
     Comparison {
         total,
+        metadata,
         expected: difference(
             mft.total_allocated(mft.root()),
             walk.total_allocated(walk.root()),
@@ -245,6 +308,7 @@ fn compare_folder(
     cluster: u64,
     (ours, theirs): (NodeId, NodeId),
     pending: &mut Vec<(NodeId, NodeId)>,
+    metadata: &mut Metadata,
 ) -> Tally {
     let mut tally = Tally::default();
     tally.add(
@@ -263,6 +327,7 @@ fn compare_folder(
         match other.filter(|&other| mft.kind(id) == walk.kind(other)) {
             Some(other) if mft.kind(id) == NodeKind::Dir => pending.push((id, other)),
             Some(other) => {
+                metadata.add(mft, walk, id, other);
                 let cause = classify(mft, walk, cluster, (id, other));
                 tally.add(cause, difference(own, walk.own_allocated(other)));
             }
@@ -323,6 +388,7 @@ impl Comparison {
     fn describe(&self, mft: &Tree, top: usize, report: &mut Report) -> Verdict {
         report.add("difference_bytes", self.expected);
         report.add("difference_human", signed(self.expected));
+        self.metadata.describe(mft, report);
         for (cause, bytes, entries) in self.total.parts().filter(|part| part.2 > 0) {
             report.raw(&format!(
                 "cause: {:>14}  {entries:>9} entries  {}",

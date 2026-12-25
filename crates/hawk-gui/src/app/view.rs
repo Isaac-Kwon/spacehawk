@@ -7,7 +7,7 @@ use hawk_model::{ExtensionStat, NodeFlags, NodeId, NodeKind, Tree};
 use hawk_scan::reconcile::{Certainty, Line, LineKind, Reconciliation};
 
 use super::i18n::{self, Lang, Text, fill, t};
-use super::rows::{Row, Sort, SortKey, share_of_parent};
+use super::rows::{Sort, SortKey, share_of_parent};
 use super::settings::Column;
 use super::state::{Accuracy, AppState, Notice, PartSummary, ScanKind, ScanPhase};
 
@@ -78,13 +78,6 @@ pub(crate) fn entry_cells(lang: Lang, tree: &Tree, id: NodeId) -> EntryCells {
         accessible,
         name,
     }
-}
-
-/// A visible row of the folder tree with its texts.
-pub(crate) fn tree_row(state: &AppState, index: usize) -> Option<(Row, EntryCells)> {
-    let row = *state.rows.rows.get(index)?;
-    let tree = state.tree.as_ref()?;
-    Some((row, entry_cells(state.lang, tree, row.id)))
 }
 
 /// The texts of one extension.
@@ -171,27 +164,6 @@ pub(crate) fn accessible_header(lang: Lang, column: Column, sort: Sort) -> Strin
     format!("{title}, {}", t(lang, order))
 }
 
-/// The tooltip of an entry in the treemap: path, sizes, date and marks, one per line.
-pub(crate) fn tooltip(state: &AppState, id: NodeId) -> Option<String> {
-    let tree = state.tree.as_ref()?;
-    let path = state
-        .path_wide(id)
-        .map(|path| String::from_utf16_lossy(&path))?;
-    let cells = entry_cells(state.lang, tree, id);
-    let mut lines = vec![path];
-    let mut fact = |title, value: &str| {
-        if !value.is_empty() {
-            lines.push(format!("{}: {value}", t(state.lang, title)));
-        }
-    };
-    fact(Text::ColumnAllocated, &cells.allocated);
-    fact(Text::ColumnLogical, &cells.logical);
-    fact(Text::ColumnFiles, &cells.files);
-    fact(Text::ColumnModified, &cells.modified);
-    lines.extend(marks_text(state.lang, tree.flags(id)));
-    Some(lines.join("\n"))
-}
-
 /// The marks of an entry in one line, or `None` if it has none.
 pub(crate) fn marks_text(lang: Lang, flags: NodeFlags) -> Option<String> {
     let marks = i18n::marks(flags);
@@ -263,6 +235,10 @@ pub(crate) fn status_text(state: &AppState) -> String {
             if skipped > 0 {
                 let skipped = i18n::count(u64::try_from(skipped).unwrap_or(u64::MAX));
                 words.push(fill(lang, Text::SkippedFolders, &[&skipped]));
+            }
+            let unread: u64 = state.parts.iter().map(|part| part.entry_errors).sum();
+            if unread > 0 {
+                words.push(fill(lang, Text::UnreadEntries, &[&i18n::count(unread)]));
             }
             words.join(" · ")
         }

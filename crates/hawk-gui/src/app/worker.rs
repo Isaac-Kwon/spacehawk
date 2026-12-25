@@ -213,7 +213,9 @@ pub(crate) fn run(effect: Effect, emit: impl Fn(Action) + Send + 'static) {
 
 /// Where a worker sends its actions; shared by the threads of one effect.
 #[derive(Clone)]
-struct Emitter(Arc<Mutex<Box<dyn Fn(Action) + Send>>>);
+struct Emitter(Arc<Mutex<Emit>>);
+
+type Emit = Box<dyn Fn(Action) + Send>;
 
 impl Emitter {
     fn send(&self, action: Action) {
