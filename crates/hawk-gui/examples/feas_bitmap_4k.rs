@@ -97,8 +97,15 @@ impl Stats {
         self.pointer_events = self.pointer_events.saturating_add(1);
         self.pointer_first.get_or_insert((x, y));
         self.pointer_last = Some((x, y));
+        self.map_pointer();
+    }
+
+    /// Maps the last pointer position with the current canvas size. Also called for every frame,
+    /// because a resize moves the bitmap under a pointer that does not move.
+    fn map_pointer(&mut self) {
         // Without a drawn frame there is no element size to map against.
-        if let Some((width, height, _)) = self.canvas
+        if let Some((x, y)) = self.pointer_last
+            && let Some((width, height, _)) = self.canvas
             && width > 0.0
             && height > 0.0
         {
@@ -179,6 +186,7 @@ fn paint(
     let (pointer, pixel) = {
         let mut stats = lock(stats);
         stats.canvas = Some((context.width, context.height, context.scale()));
+        stats.map_pointer();
         (stats.pointer_last, stats.pointer_pixel)
     };
 
