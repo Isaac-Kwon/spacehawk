@@ -21,4 +21,7 @@ windows = { workspace = true, features = [
     # windows 0.101.0 gates `StorageFolder` behind Search and `StorageFile` behind Streams.
     "Storage_Search",
     "Storage_Streams",
+    # The display language of Windows.
+    "System",
+    "System_UserProfile",
 ] }

@@ -5,6 +5,10 @@
 
 use windows_reactor::*;
 
+// Not used until the views are connected to it.
+#[allow(dead_code)]
+mod app;
+
 struct Shell;
 
 impl Component for Shell {
