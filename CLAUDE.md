@@ -16,6 +16,8 @@ Decisions taken for the owner (told to the owner, not objected to; the owner may
   user may delete what the list shows.
 - M9: only the user saves snapshots, in `%LOCALAPPDATA%\spacehawk\snapshots`, and the program
   never deletes them. Files under 1 MiB are summed for each folder.
+- 0.1.2 (search, kinds, empty folders, local time, details): the interface shows local time;
+  exports, snapshots and `hawk` keep UTC. Empty folders are listed only where nothing is uncertain.
 - M5 deletion in the application data folders: "Move to Recycle Bin" is refused there; a
   folder is tested with a file of our own before deleting; every deletion is verified.
 
@@ -162,6 +164,10 @@ hawk scan <PATH> [--mft|--walk]
 hawk compare <DRIVE>
 hawk old <PATH> [--days N] [--top N]
 hawk builds <PATH> [--top N]
+hawk find <PATH> <QUERY> [--files|--folders] [--top N] [--mft|--walk]
+hawk types <PATH> [--mft|--walk]
+hawk empty <PATH> [--top N] [--mft|--walk]
+hawk info <PATH>
 hawk snapshot <PATH> --out <file> [--force]
 hawk diff <OLD> <NEW> [--depth N] [--top N]
 hawk reconcile <DRIVE> [--report <path>]
@@ -182,7 +188,7 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 
 | Path | Contents | Limits |
 |---|---|---|
-| `crates/hawk-model` | Tree arena, aggregation, filters, extension statistics, hints, old files, build output, snapshots and their comparison | Platform-independent; no platform calls |
+| `crates/hawk-model` | Tree arena, aggregation, filters, extension statistics, hints, old files, build output, search, kinds of files, empty folders, details, time zones, snapshots and their comparison | Platform-independent; no platform calls |
 | `crates/hawk-scan` | `Scanner` trait, MFT scanner, directory walker | Platform calls go through `hawk-platform`; read-only |
 | `crates/hawk-treemap` | Treemap layout | GUI-independent, computation only |
 | `crates/hawk-actions` | Recycle Bin, deletion, Explorer integration, safety checks | No `windows` crate and no `Command`; goes through `hawk-platform` |
