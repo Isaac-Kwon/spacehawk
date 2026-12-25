@@ -307,7 +307,8 @@ PowerShell 7. To load it in every new window, add this line to your PowerShell p
 
 $PROFILE holds the path of that file, which may not exist yet; the two versions of PowerShell
 have one each. PowerShell reads it only if its execution policy allows scripts. hawk must be
-in a folder of PATH. hawk itself never changes the profile.",
+in a folder of PATH. hawk itself never changes the profile. Windows PowerShell 5.1 completes an
+option only after both hyphens.",
         options: &[],
     },
     Entry {

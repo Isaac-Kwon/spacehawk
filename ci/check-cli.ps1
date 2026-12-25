@@ -93,11 +93,16 @@ foreach ($case in @(
         @('hawk bench tr', 'treemap'),
         @('hawk scan C:\ --t', '--top'),
         @('hawk scan C:\ --t', '--threads'),
-        @('hawk scan C:\ -', '--json'),
+        @('hawk scan C:\ --', '--json'),
         @('hawk.exe find C:\ *.iso --fo', '--folders')
     )) {
     $offered = Get-Completion $case[0]
     Test-That "Tab after '$($case[0])' offers $($case[1])" ($offered -contains $case[1]) ($offered -join ' ')
+}
+# Windows PowerShell 5.1 does not ask the script after a single hyphen.
+if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $offered = Get-Completion 'hawk scan C:\ -'
+    Test-That "Tab after 'hawk scan C:\ -' offers --json" ($offered -contains '--json') ($offered -join ' ')
 }
 foreach ($line in 'hawk scan ', 'hawk scan C:\ --top ') {
     $offered = Get-Completion $line
