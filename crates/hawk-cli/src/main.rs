@@ -11,6 +11,7 @@ mod compare;
 mod diff_cmd;
 mod export_cmd;
 mod feasibility;
+mod find_cmd;
 mod hints_cmd;
 mod old_cmd;
 mod reconcile_cmd;
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         Ok(Command::Export(arguments)) => export_cmd::run(&arguments),
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
         Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
+        Ok(Command::Find(arguments)) => find_cmd::run(&arguments),
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
         Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments),
