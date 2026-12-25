@@ -1,0 +1,140 @@
+name: release
+
+# Builds the programs and publishes them as a GitHub release. Before a release, raise
+# `version` in the root Cargo.toml (and Cargo.lock) by 0.0.1 and update ci/release-notes.md.
+# Then either push the tag v<version>, or start this workflow by hand with the version; the
+# release then creates the tag at the commit the workflow was started on.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, as in Cargo.toml (for example 0.1.1)"
+        required: true
+        type: string
+
+permissions: {}
+
+# One release at a time. A release in progress is never cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# RUSTFLAGS is deliberately never set: it would make Cargo ignore .cargo/config.toml,
+# which links the C runtime statically.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  release:
+    name: Build and publish (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      # The token can write, so only the steps that need it get it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="${TAG_NAME#v}"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 0.1.1."
+            exit 1
+          fi
+          manifest="$(awk -F'"' '/^\[/ { inside = /^\[workspace\.package\]/ } inside && /^version *=/ { print $2 }' Cargo.toml)"
+          if [[ "$version" != "$manifest" ]]; then
+            echo "::error::Version $version was requested, but Cargo.toml says $manifest."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # Lists are used because they tell "does not exist" from a failed request.
+      - name: Check that the release is new
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          found="$(gh api --paginate "repos/$REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .html_url')"
+          if [[ -n "$found" ]]; then
+            echo "::error::A release $TAG exists already: $found"
+            exit 1
+          fi
+          found="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/" + env.TAG) | .ref')"
+          if [[ -n "$found" ]]; then
+            tagged="$(gh api "repos/$REPO/commits/tags/$TAG" --jq .sha)"
+            if [[ "$tagged" != "$COMMIT" ]]; then
+              echo "::error::The tag $TAG is at $tagged, not at $COMMIT."
+              exit 1
+            fi
+          fi
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      # No build cache: a release is built from nothing but the sources.
+      - name: cargo test
+        run: cargo test --locked --workspace
+
+      - name: Build the programs
+        run: cargo build --locked --release -p hawk-cli -p hawk-gui --bins
+
+      - name: PE checks (DLL load flags, static imports)
+        run: >-
+          cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only
+          target\release\spacehawk.exe
+          target\release\hawk.exe
+
+      - name: Assemble the files
+        shell: pwsh
+        run: |
+          $zip = "spacehawk-$env:VERSION-x64.zip"
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\spacehawk.exe, target\release\hawk.exe dist
+          $contents = @('dist\spacehawk.exe', 'dist\hawk.exe', 'README.md')
+          $contents += @(Get-ChildItem -File | Where-Object Name -Match '^(LICEN[SC]E|COPYING)' | ForEach-Object FullName)
+          Compress-Archive -Path $contents -DestinationPath "dist\$zip"
+          $sums = foreach ($name in $zip, 'spacehawk.exe', 'hawk.exe') {
+            $hash = (Get-FileHash -Algorithm SHA256 "dist\$name").Hash.ToLowerInvariant()
+            "$hash  $name`n"
+          }
+          Set-Content -NoNewline -Path dist\SHA256SUMS.txt -Value (-join $sums)
+          Get-Content dist\SHA256SUMS.txt
+
+      # gh uploads to a draft and publishes it when every file is there.
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" \
+            --target "$COMMIT" \
+            --title "spacehawk $VERSION" \
+            --notes-file ci/release-notes.md \
+            --generate-notes \
+            "dist/spacehawk-$VERSION-x64.zip" \
+            dist/spacehawk.exe \
+            dist/hawk.exe \
+            dist/SHA256SUMS.txt
