@@ -11,7 +11,7 @@
       1. hawk scan of a fixture folder with known files (largest children, largest files)
       2. hawk check-sizes of the fixture
       3. hawk check-sizes of C:\Windows\System32 and of Program Files (real data)
-      4. a timed hawk scan of C:\, stopped after -ScanSeconds (4 minutes by default)
+      4. a timed hawk scan of C:\, stopped after -ScanSeconds (10 minutes by default)
       5. hawk bench synthetic with 2,000,000 files
 
     Every step runs even when an earlier one failed. Reports (*.txt), output logs (*.log)
@@ -33,7 +33,7 @@ param(
     # The walk of C:\ on a hosted runner can take a quarter of an hour. It is informational,
     # so it must not hold up the job; a longer limit is a choice of whoever starts the script.
     [ValidateRange(1, 3600)]
-    [int]$ScanSeconds = 240
+    [int]$ScanSeconds = 600
 )
 
 $ErrorActionPreference = 'Stop'

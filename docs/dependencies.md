@@ -24,13 +24,16 @@ manifests. A dependency change that does not update this file fails the build.
 
 | Name | Version | Used by | Features enabled | Purpose |
 |---|---|---|---|---|
-| **windows** | =0.101.0 | hawk-platform (Windows targets only) | default features off; std, Foundation, Foundation_Collections, Storage, Storage_FileProperties, Storage_Search, Storage_Streams | Safe WinRT calls: Recycle Bin deletion, file and volume properties |
+| **windows** | =0.101.0 | hawk-platform (Windows targets only) | default features off; std, Foundation, Foundation_Collections, Storage, Storage_FileProperties, Storage_Search, Storage_Streams, ApplicationModel, ApplicationModel_DataTransfer, System, System_UserProfile | Safe WinRT calls: Recycle Bin deletion, file and volume properties, clipboard (copy path), display language |
 | **windows-reactor** | =0.101.0 | hawk-gui | crate defaults | WinUI 3 windows, lists, menus and dialogs |
 | **windows-canvas** | =0.101.0 | hawk-gui | reactor | Direct2D drawing; shows the treemap bitmap |
 | **windows-text** | =0.101.0 | hawk-gui | crate defaults | DirectWrite text layout |
 
 `windows` 0.101.0 gates `StorageFolder` behind `Storage_Search` and `StorageFile` behind
-`Storage_Streams`, which is why those two are enabled.
+`Storage_Streams`, which is why those two are enabled. `ApplicationModel` and
+`ApplicationModel_DataTransfer` are for `Clipboard` and `DataPackage` (used only in
+`hawk_platform::clipboard`), `System` and `System_UserProfile` for
+`GlobalizationPreferences`. These features add no package.
 
 ## Crates linked into the executable
 

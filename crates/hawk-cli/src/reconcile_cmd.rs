@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use hawk_platform::DriveLetter;
 use hawk_scan::reconcile::{Certainty, Line, LineKind, Reconciliation, VolumeUsage, reconcile};
 
+use crate::args::Method;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd;
 
@@ -27,7 +28,7 @@ pub fn run(drive: DriveLetter, report_path: Option<&Path>) -> ExitCode {
 }
 
 fn explain(drive: DriveLetter, report: &mut Report) -> Result<(), String> {
-    let result = scan_cmd::scan(&drive.root(), None)?;
+    let result = scan_cmd::scan(&drive.root(), Method::Best, None)?;
     let facts = VolumeUsage::query(&drive.root())
         .map_err(|error| format!("cannot find the size of the drive: {error}"))?;
     let parts = reconcile(&result, &facts).ok_or("the scan was not of the whole drive")?;

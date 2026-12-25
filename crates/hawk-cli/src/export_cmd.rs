@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use hawk_model::export::{ExportOptions, write_csv, write_json};
 
-use crate::args::{ExportArgs, Format};
+use crate::args::{ExportArgs, Format, Method};
 use crate::report::{Report, Verdict};
 use crate::scan_cmd;
 
@@ -33,7 +33,7 @@ fn export(arguments: &ExportArgs, report: &mut Report) -> Result<(), String> {
     // Checked again when the file is put in place; this only avoids a useless scan.
     check_target(target, arguments.force).map_err(failed)?;
 
-    let result = scan_cmd::scan(&arguments.path, None)?;
+    let result = scan_cmd::scan(&arguments.path, Method::Best, None)?;
     let options = ExportOptions {
         folders_only: arguments.folders_only,
         estimated: result.estimated,
