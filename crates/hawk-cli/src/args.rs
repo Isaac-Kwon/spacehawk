@@ -10,6 +10,7 @@ usage:
   hawk help | --help
   hawk scan <PATH> [--top <N>] [--threads <N>] [--files] [--report <path>]
   hawk check-sizes <PATH> [--sample <N>] [--report <path>]
+  hawk reconcile <DRIVE> [--report <path>]
   hawk bench synthetic [--files <N>] [--seed <S>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
   hawk feasibility volume-props <DRIVE> [--report <path>]
@@ -62,6 +63,10 @@ pub enum Command {
         sample: usize,
         report: Option<PathBuf>,
     },
+    Reconcile {
+        drive: DriveLetter,
+        report: Option<PathBuf>,
+    },
     BenchSynthetic {
         files: u32,
         seed: u64,
@@ -87,6 +92,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [group, name, rest @ ..] if group == "feasibility" => feasibility(name, rest),
         [name, rest @ ..] if name == "scan" => scan(rest),
         [name, rest @ ..] if name == "check-sizes" => check_sizes(rest),
+        [name, rest @ ..] if name == "reconcile" => reconcile(rest),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [] => Err("missing command".to_string()),
         _ => Err("unknown command".to_string()),
@@ -174,6 +180,28 @@ fn check_sizes(arguments: &[OsString]) -> Result<Command, String> {
     Ok(Command::CheckSizes {
         path: path.ok_or("missing <PATH>")?,
         sample: sample.unwrap_or(DEFAULT_SAMPLE),
+        report,
+    })
+}
+
+fn reconcile(arguments: &[OsString]) -> Result<Command, String> {
+    let mut drive = None;
+    let mut report = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--report" && report.is_none() {
+            report = Some(value(&mut rest, "--report")?);
+        } else if drive.is_none() {
+            let parsed = argument.to_str().and_then(DriveLetter::parse);
+            drive = Some(parsed.ok_or_else(|| {
+                format!("not a drive (write it like C:): {}", argument.display())
+            })?);
+        } else {
+            return Err(format!("unexpected argument: {}", argument.display()));
+        }
+    }
+    Ok(Command::Reconcile {
+        drive: drive.ok_or("missing <DRIVE>")?,
         report,
     })
 }
@@ -342,6 +370,26 @@ mod tests {
                 seed: 9,
             })
         );
+    }
+
+    #[test]
+    fn parses_reconcile() {
+        assert_eq!(
+            parse_line(&["reconcile", "--report", "r", "c:"]),
+            Ok(Command::Reconcile {
+                drive: DriveLetter::parse("C:").expect("valid drive"),
+                report: Some(PathBuf::from("r")),
+            })
+        );
+        let lines: [&[&str]; 4] = [
+            &["reconcile"],
+            &["reconcile", r"C:\Users"],
+            &["reconcile", "C:", "D:"],
+            &["reconcile", "C:", "--report"],
+        ];
+        for line in lines {
+            assert!(parse_line(line).is_err(), "{line:?}");
+        }
     }
 
     #[test]

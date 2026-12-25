@@ -123,6 +123,7 @@ impl<S: DirSource> Scanner for Walker<S> {
             volume: facts,
             stats,
             estimated: true,
+            ntfs: None,
         })
     }
 }

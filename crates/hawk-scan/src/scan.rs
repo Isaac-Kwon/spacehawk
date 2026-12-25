@@ -132,6 +132,30 @@ pub struct ScanResult {
     pub stats: ScanStats,
     /// Whether allocated sizes are estimates.
     pub estimated: bool,
+    /// What only an MFT scan knows; `None` for the directory walker.
+    pub ntfs: Option<NtfsSummary>,
+}
+
+/// Facts about a whole NTFS volume, found by reading its MFT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NtfsSummary {
+    /// Allocated bytes of `$MFT`. Part of `metadata_allocated`.
+    pub mft_allocated: u64,
+    /// Allocated bytes of all NTFS metadata files, including `$MFT`. They are **not** in
+    /// the tree, so that adding this to the tree's total counts nothing twice.
+    pub metadata_allocated: u64,
+    pub records_total: u64,
+    pub records_in_use: u64,
+    /// Records in use that could not be read or made no sense.
+    pub bad_records: u64,
+    /// Entries whose parent is missing or cyclic.
+    pub orphans: u64,
+    /// Additional names of files that were already counted.
+    pub hard_links_deduplicated: u64,
+    /// From the volume's allocation bitmap, if it was read.
+    pub free_clusters: Option<u64>,
+    pub cluster_size: u64,
+    pub total_bytes: u64,
 }
 
 /// Why a scan produced nothing.
