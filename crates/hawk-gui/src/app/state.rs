@@ -314,7 +314,7 @@ pub(crate) enum Tab {
     Extensions,
     /// The largest files.
     LargeFiles,
-    /// Cleanup hints, old files and build output.
+    /// Cleanup hints, old files, build output and empty folders.
     Hints,
     /// Entries collected for deletion.
     Basket,
@@ -967,7 +967,7 @@ pub(crate) struct AppState {
     /// The user has decided to scan without administrator rights in this run.
     rights_declined: bool,
     /// The tree is complete as of the last scan.
-    complete: bool,
+    pub(crate) complete: bool,
     generation: u64,
     cancel: Option<CancelToken>,
     last_ticket: u64,
@@ -2245,6 +2245,7 @@ impl AppState {
             Work::Lists => {
                 self.cleanup.finding_old = false;
                 self.cleanup.finding_projects = false;
+                self.cleanup.finding_empty = false;
                 Text::InternalError
             }
             Work::Plan | Work::Shell => Text::InternalError,

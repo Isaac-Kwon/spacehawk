@@ -7,6 +7,7 @@ mod changes;
 mod chrome;
 mod cleanup;
 mod dialogs;
+mod empty;
 mod keys;
 mod list;
 mod lists;

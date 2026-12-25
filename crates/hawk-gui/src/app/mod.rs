@@ -15,6 +15,6 @@ pub(crate) mod rows;
 pub(crate) mod settings;
 pub(crate) mod state;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub(crate) mod view;
 pub(crate) mod worker;
