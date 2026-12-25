@@ -8,6 +8,7 @@ use hawk_model::category::category_stats;
 use hawk_model::{ExtensionStat, Tree};
 
 use crate::args::{self, Method};
+use crate::json_out;
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -42,7 +43,10 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 }
 
 /// Runs `hawk types` and returns the exit code.
-pub fn run(arguments: &Args) -> ExitCode {
+pub fn run(arguments: &Args, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("types", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("types");
     let verdict = match scan_cmd::scan(&arguments.path, arguments.method, None) {
         Ok(result) => {

@@ -7,6 +7,7 @@ use hawk_model::Tree;
 use hawk_model::hints::find_hints;
 
 use crate::args::Method;
+use crate::json_out;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
 
@@ -14,7 +15,10 @@ use crate::scan_cmd::{self, printable};
 const LISTED: usize = 20;
 
 /// Runs `hawk hints` and returns the exit code.
-pub fn run(path: &Path) -> ExitCode {
+pub fn run(path: &Path, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("hints", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("hints");
     let verdict = match scan_cmd::scan(path, Method::Best, None) {
         Ok(result) => {

@@ -9,6 +9,7 @@ use hawk_model::search::{Found, Kinds, Query, search};
 use hawk_model::{NodeKind, Tree};
 
 use crate::args::{self, DEFAULT_TOP, Method};
+use crate::json_out::{self, Fields};
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -67,22 +68,27 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 }
 
 /// Runs `hawk find` and returns the exit code. Finding nothing is no failure.
-pub fn run(arguments: &Args) -> ExitCode {
+pub fn run(arguments: &Args, json: bool) -> ExitCode {
+    let look = |tree: &Tree| {
+        let query = Query::parse(&arguments.query);
+        search(tree, &query, arguments.kinds, arguments.top, &|| false).unwrap_or_default()
+    };
+    if json {
+        let Args { path, method, .. } = arguments;
+        return json_out::run_scan("find", path, *method, None, |result| {
+            Ok(json_fields(
+                &result.tree,
+                &arguments.query,
+                &look(&result.tree),
+            ))
+        });
+    }
     let mut report = Report::new("find");
     let verdict = match scan_cmd::scan(&arguments.path, arguments.method, None) {
         Ok(result) => {
             describe_scan(&result, &mut report);
             report.add("query", printable(&arguments.query));
-            let query = Query::parse(&arguments.query);
-            let found = search(
-                &result.tree,
-                &query,
-                arguments.kinds,
-                arguments.top,
-                &|| false,
-            )
-            .unwrap_or_default();
-            describe(&result.tree, &found, &mut report);
+            describe(&result.tree, &look(&result.tree), &mut report);
             Verdict::Pass
         }
         Err(reason) => {
@@ -91,6 +97,18 @@ pub fn run(arguments: &Args) -> ExitCode {
         }
     };
     crate::finish(&report, &verdict, None)
+}
+
+fn json_fields(tree: &Tree, query: &str, found: &Found) -> Fields {
+    let listed = found.entries.len() as u64;
+    json_out::fields([
+        ("query", query.into()),
+        ("found_files", found.files.into()),
+        ("found_folders", found.folders.into()),
+        ("found_allocated", found.allocated.into()),
+        ("omitted", found.count().saturating_sub(listed).into()),
+        ("entries", json_out::entries(tree, &found.entries)),
+    ])
 }
 
 fn describe(tree: &Tree, found: &Found, report: &mut Report) {
@@ -124,6 +142,8 @@ fn describe(tree: &Tree, found: &Found, report: &mut Report) {
 #[cfg(test)]
 mod tests {
     use hawk_model::{NewNode, NodeFlags, NodeId, names};
+
+    use hawk_model::json::Json;
 
     use super::*;
 
@@ -215,6 +235,23 @@ mod tests {
                  2.0 KiB  2026-12-25 10:04 UTC  root{s}logs{s}log?.txt\n"
             )),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn json_has_the_totals_and_the_entries() {
+        let mut tree = Tree::new(&names::wide("root"));
+        let top = tree.root();
+        add(&mut tree, top, "a.log", NodeKind::File, 2048);
+        add(&mut tree, top, "b.log", NodeKind::File, 1024);
+        let found = search(&tree, &Query::parse("log"), Kinds::All, 1, &|| false).expect("found");
+        let json = Json::Object(json_fields(&tree, "log", &found));
+        assert_eq!(json.get("found_files"), Some(&2_u32.into()));
+        assert_eq!(json.get("found_allocated"), Some(&3072_u32.into()));
+        assert_eq!(json.get("omitted"), Some(&1_u32.into()));
+        assert_eq!(
+            json.get("entries"),
+            Some(&json_out::entries(&tree, &found.entries))
         );
     }
 

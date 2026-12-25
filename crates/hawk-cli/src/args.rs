@@ -175,6 +175,27 @@ struct Options {
     report: Option<PathBuf>,
 }
 
+/// Commands that take `--json`. `export` has an option of the same name with another meaning.
+const JSON_COMMANDS: [&str; 9] = [
+    "scan", "find", "types", "info", "old", "builds", "empty", "hints", "diff",
+];
+
+/// Takes one `--json` out of the arguments of a command that can print JSON. Everywhere else
+/// it stays and [`parse`] refuses it.
+pub fn take_json(mut arguments: Vec<OsString>) -> (bool, Vec<OsString>) {
+    let known = arguments
+        .first()
+        .is_some_and(|name| JSON_COMMANDS.iter().any(|command| name == command));
+    let position = arguments.iter().position(|argument| argument == "--json");
+    match position {
+        Some(position) if known => {
+            arguments.remove(position);
+            (true, arguments)
+        }
+        _ => (false, arguments),
+    }
+}
+
 /// Parses the arguments after the program name.
 pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
     match arguments {
@@ -489,6 +510,21 @@ mod tests {
     fn parse_line(line: &[&str]) -> Result<Command, String> {
         let arguments: Vec<OsString> = line.iter().map(OsString::from).collect();
         parse(&arguments)
+    }
+
+    #[test]
+    fn takes_json_only_from_commands_that_know_it() {
+        let take = |line: &[&str]| {
+            let (json, rest) = take_json(line.iter().map(OsString::from).collect());
+            (json, parse(&rest).is_ok())
+        };
+        assert_eq!(take(&["scan", "d", "--json"]), (true, true));
+        assert_eq!(take(&["find", "--json", "d", "x"]), (true, true));
+        assert_eq!(take(&["scan", "d"]), (false, true));
+        assert_eq!(take(&["scan", "d", "--json", "--json"]), (true, false));
+        assert_eq!(take(&["compare", "C:", "--json"]), (false, false));
+        assert_eq!(take(&["export", "d", "--json", "f"]), (false, true));
+        assert_eq!(take(&[]), (false, false));
     }
 
     #[test]

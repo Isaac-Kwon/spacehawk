@@ -217,12 +217,16 @@ impl Row<'_> {
             flags = flags.union(NodeFlags::ESTIMATED);
         }
         let invalid = (!self.is_valid_utf16()).then_some("invalid-utf16");
-        FLAG_NAMES
-            .into_iter()
-            .filter(move |&(flag, _)| flags.contains(flag))
-            .map(|(_, name)| name)
-            .chain(invalid)
+        flag_names(flags).chain(invalid)
     }
+}
+
+/// The names of the flags that are set, as in an export.
+pub fn flag_names(flags: NodeFlags) -> impl Iterator<Item = &'static str> {
+    FLAG_NAMES
+        .into_iter()
+        .filter(move |&(flag, _)| flags.contains(flag))
+        .map(|(_, name)| name)
 }
 
 /// Calls `write` for every selected node, parents first and siblings in their order.

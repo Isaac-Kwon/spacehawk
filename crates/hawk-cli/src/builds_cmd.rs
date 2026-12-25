@@ -10,6 +10,7 @@ use hawk_model::format::filetime_utc;
 use hawk_model::{NodeId, Tree, names};
 
 use crate::args::{self, DEFAULT_TOP, Method};
+use crate::json_out;
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -40,7 +41,10 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 }
 
 /// Runs `hawk builds` and returns the exit code.
-pub fn run(arguments: &Args) -> ExitCode {
+pub fn run(arguments: &Args, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("builds", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("builds");
     let verdict = match scan_cmd::scan(&arguments.path, Method::Best, None) {
         Ok(result) => {

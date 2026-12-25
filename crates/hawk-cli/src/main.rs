@@ -15,6 +15,7 @@ mod feasibility;
 mod find_cmd;
 mod hints_cmd;
 mod info_cmd;
+mod json_out;
 mod old_cmd;
 mod reconcile_cmd;
 mod report;
@@ -32,6 +33,7 @@ use report::{Report, Verdict};
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (json, arguments) = args::take_json(arguments);
     match args::parse(&arguments) {
         Ok(Command::Help) => {
             // A closed pipe is not worth reporting for the help text.
@@ -39,7 +41,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Feasibility { check, report }) => feasibility::run(&check, report.as_deref()),
-        Ok(Command::Scan(arguments)) => scan_cmd::run(&arguments),
+        Ok(Command::Scan(arguments)) => scan_cmd::run(&arguments, json),
         Ok(Command::Compare { drive, top, report }) => compare::run(drive, top, report.as_deref()),
         Ok(Command::CheckSizes {
             path,
@@ -48,15 +50,15 @@ fn main() -> ExitCode {
         }) => check_sizes::run(&path, sample, report.as_deref()),
         Ok(Command::Reconcile { drive, report }) => reconcile_cmd::run(drive, report.as_deref()),
         Ok(Command::Export(arguments)) => export_cmd::run(&arguments),
-        Ok(Command::Hints { path }) => hints_cmd::run(&path),
-        Ok(Command::Info { path }) => info_cmd::run(&path),
-        Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
-        Ok(Command::Find(arguments)) => find_cmd::run(&arguments),
-        Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),
-        Ok(Command::Empty(arguments)) => empty_cmd::run(&arguments),
-        Ok(Command::Types(arguments)) => types_cmd::run(&arguments),
+        Ok(Command::Hints { path }) => hints_cmd::run(&path, json),
+        Ok(Command::Info { path }) => info_cmd::run(&path, json),
+        Ok(Command::Old(arguments)) => old_cmd::run(&arguments, json),
+        Ok(Command::Find(arguments)) => find_cmd::run(&arguments, json),
+        Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments, json),
+        Ok(Command::Empty(arguments)) => empty_cmd::run(&arguments, json),
+        Ok(Command::Types(arguments)) => types_cmd::run(&arguments, json),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
-        Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments),
+        Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments, json),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
         Ok(Command::BenchTreemap(arguments)) => bench_treemap::run(&arguments),
         Err(message) => {

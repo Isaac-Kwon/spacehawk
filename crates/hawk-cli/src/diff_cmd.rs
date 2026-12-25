@@ -13,6 +13,7 @@ use hawk_platform::app_files;
 
 use crate::args;
 use crate::compare::signed;
+use crate::json_out;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::printable;
 use crate::snapshot_cmd;
@@ -59,7 +60,10 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 }
 
 /// Runs `hawk diff` and returns the exit code.
-pub fn run(arguments: &Args) -> ExitCode {
+pub fn run(arguments: &Args, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("diff", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("diff");
     report.add("old", arguments.old.display());
     report.add("new", arguments.new.display());

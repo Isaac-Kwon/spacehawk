@@ -15,13 +15,17 @@ use hawk_scan::{
 };
 
 use crate::args::{Method, ScanArgs};
+use crate::json_out;
 use crate::report::{Report, Verdict, human_bytes};
 
 /// Skipped folders listed by name.
 const SKIPPED_LISTED: usize = 50;
 
 /// Runs `hawk scan` and returns the exit code.
-pub fn run(arguments: &ScanArgs) -> ExitCode {
+pub fn run(arguments: &ScanArgs, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("scan", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("scan");
     let verdict = match scan(&arguments.path, arguments.method, arguments.threads) {
         Ok(result) => {

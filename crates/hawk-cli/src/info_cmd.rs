@@ -8,6 +8,7 @@ use hawk_model::details::{Attribute, decode_attributes, folder_facts};
 use hawk_model::format::filetime_utc;
 
 use crate::args::Method;
+use crate::json_out;
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -16,7 +17,10 @@ use crate::scan_cmd::{self, printable};
 const LISTED: usize = 10;
 
 /// Runs `hawk info` and returns the exit code.
-pub fn run(path: &Path) -> ExitCode {
+pub fn run(path: &Path, json: bool) -> ExitCode {
+    if json {
+        return json_out::finish("info", Err("--json is not written yet".to_string()));
+    }
     let mut report = Report::new("info");
     let verdict = match scan_cmd::scan(path, Method::Best, None) {
         Ok(result) => {
