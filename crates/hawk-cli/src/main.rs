@@ -3,25 +3,51 @@
 //! `hawk`: the spacehawk command line.
 
 mod args;
+mod bench;
+mod check_sizes;
 mod feasibility;
 mod report;
+mod scan_cmd;
 
 use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use args::Command;
+use report::{Report, Verdict};
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args::parse(&arguments) {
         Ok(Command::Help) => {
-            print!("{}", args::USAGE);
+            // A closed pipe is not worth reporting for the help text.
+            let _ = io::stdout().write_all(args::USAGE.as_bytes());
             ExitCode::SUCCESS
         }
         Ok(Command::Feasibility { check, report }) => feasibility::run(&check, report.as_deref()),
+        Ok(Command::Scan(arguments)) => scan_cmd::run(&arguments),
+        Ok(Command::CheckSizes {
+            path,
+            sample,
+            report,
+        }) => check_sizes::run(&path, sample, report.as_deref()),
+        Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
         Err(message) => {
-            eprint!("hawk: {message}\n\n{}", args::USAGE);
+            let _ = write!(io::stderr(), "hawk: {message}\n\n{}", args::USAGE);
             ExitCode::from(2)
         }
+    }
+}
+
+/// Prints and saves a report and turns its verdict into the exit code. A closed output
+/// pipe is not an error.
+fn finish(report: &Report, verdict: &Verdict, path: Option<&Path>) -> ExitCode {
+    match report.emit(verdict, path) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
+            let _ = writeln!(io::stderr(), "hawk: cannot write the report: {error}");
+            ExitCode::FAILURE
+        }
+        _ => ExitCode::from(verdict.exit_code()),
     }
 }

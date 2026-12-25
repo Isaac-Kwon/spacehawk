@@ -1,4 +1,4 @@
-//! The `key: value` report shared by all feasibility programs.
+//! The `key: value` report shared by the feasibility programs and the other commands.
 
 use std::fmt::Display;
 use std::fs;
@@ -50,6 +50,12 @@ impl Report {
             .push(format!("{key}: {}", one_line(&value.to_string())));
     }
 
+    /// Adds a line as it is, such as a table row. Line breaks are replaced, but leading
+    /// spaces are kept.
+    pub fn raw(&mut self, text: &str) {
+        self.lines.push(text.replace(['\r', '\n'], " "));
+    }
+
     /// Adds a raw byte count and, under `<key>_human`, its binary-unit form.
     pub fn add_bytes(&mut self, key: &str, bytes: u64) {
         self.add(&format!("{key}_bytes"), bytes);
@@ -64,10 +70,11 @@ impl Report {
         text
     }
 
-    /// Prints the report and, if a path is given, also writes it there.
+    /// Prints the report and, if a path is given, also writes it there. The file is written
+    /// even if printing fails, for example because the pipe was closed.
     pub fn emit(&self, verdict: &Verdict, path: Option<&Path>) -> io::Result<()> {
         let text = self.render(verdict);
-        io::stdout().write_all(text.as_bytes())?;
+        let printed = io::stdout().write_all(text.as_bytes());
         if let Some(path) = path {
             if let Some(parent) = path.parent()
                 && !parent.as_os_str().is_empty()
@@ -76,7 +83,7 @@ impl Report {
             }
             fs::write(path, text)?;
         }
-        Ok(())
+        printed
     }
 }
 
@@ -86,15 +93,7 @@ fn one_line(text: &str) -> String {
 
 /// Formats a size with multiples of 1024 (KICKOFF section 6), one decimal place.
 pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [(u64, &str); 3] = [(1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")];
-    for (unit, label) in UNITS {
-        if bytes >= unit {
-            // Integer arithmetic (rounded down) stays exact for any u64.
-            let tenths = u128::from(bytes) * 10 / u128::from(unit);
-            return format!("{}.{} {label}", tenths / 10, tenths % 10);
-        }
-    }
-    format!("{bytes} B")
+    hawk_model::format::human_bytes(bytes)
 }
 
 #[cfg(test)]

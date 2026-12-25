@@ -8,14 +8,41 @@ use hawk_platform::DriveLetter;
 pub const USAGE: &str = "\
 usage:
   hawk help | --help
+  hawk scan <PATH> [--top <N>] [--threads <N>] [--files] [--report <path>]
+  hawk check-sizes <PATH> [--sample <N>] [--report <path>]
+  hawk bench synthetic [--files <N>] [--seed <S>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
   hawk feasibility volume-props <DRIVE> [--report <path>]
   hawk feasibility recycle [--dir <dir>] [--report <path>]
   hawk feasibility alloc-size [--dir <dir>] [--report <path>]
 
 DRIVE is written like C:
+scan lists the largest direct children of PATH, or with --files the largest files
 exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP
 ";
+
+/// Rows `scan` prints when `--top` is not given.
+pub const DEFAULT_TOP: usize = 20;
+/// Files `check-sizes` compares when `--sample` is not given.
+pub const DEFAULT_SAMPLE: usize = 2000;
+/// Files `bench synthetic` generates when `--files` is not given.
+pub const DEFAULT_BENCH_FILES: u32 = 1_000_000;
+/// Seed of `bench synthetic` when `--seed` is not given.
+pub const DEFAULT_SEED: u64 = 1;
+const MAX_THREADS: usize = 256;
+const MAX_BENCH_FILES: u32 = 20_000_000;
+
+/// The arguments of `hawk scan`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanArgs {
+    pub path: PathBuf,
+    pub top: usize,
+    /// `None` means the scanner's default.
+    pub threads: Option<usize>,
+    /// List the largest files instead of the direct children.
+    pub files: bool,
+    pub report: Option<PathBuf>,
+}
 
 /// One of the feasibility checks with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +56,16 @@ pub enum Check {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Help,
+    Scan(ScanArgs),
+    CheckSizes {
+        path: PathBuf,
+        sample: usize,
+        report: Option<PathBuf>,
+    },
+    BenchSynthetic {
+        files: u32,
+        seed: u64,
+    },
     Feasibility {
         check: Check,
         report: Option<PathBuf>,
@@ -48,6 +85,9 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
     match arguments {
         [only] if only == "help" || only == "--help" => Ok(Command::Help),
         [group, name, rest @ ..] if group == "feasibility" => feasibility(name, rest),
+        [name, rest @ ..] if name == "scan" => scan(rest),
+        [name, rest @ ..] if name == "check-sizes" => check_sizes(rest),
+        [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [] => Err("missing command".to_string()),
         _ => Err("unknown command".to_string()),
     }
@@ -86,6 +126,110 @@ fn feasibility(name: &OsStr, rest: &[OsString]) -> Result<Command, String> {
         _ => return Err("missing <DRIVE>".to_string()),
     };
     Ok(Command::Feasibility { check, report })
+}
+
+fn scan(arguments: &[OsString]) -> Result<Command, String> {
+    let mut path = None;
+    let mut top = None;
+    let mut threads = None;
+    let mut files = false;
+    let mut report = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--top" && top.is_none() {
+            top = Some(number(&mut rest, "--top", 0, usize::MAX)?);
+        } else if argument == "--threads" && threads.is_none() {
+            threads = Some(number(&mut rest, "--threads", 1, MAX_THREADS)?);
+        } else if argument == "--files" && !files {
+            files = true;
+        } else if argument == "--report" && report.is_none() {
+            report = Some(value(&mut rest, "--report")?);
+        } else {
+            positional(&mut path, argument)?;
+        }
+    }
+    Ok(Command::Scan(ScanArgs {
+        path: path.ok_or("missing <PATH>")?,
+        top: top.unwrap_or(DEFAULT_TOP),
+        threads,
+        files,
+        report,
+    }))
+}
+
+fn check_sizes(arguments: &[OsString]) -> Result<Command, String> {
+    let mut path = None;
+    let mut sample = None;
+    let mut report = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--sample" && sample.is_none() {
+            sample = Some(number(&mut rest, "--sample", 1, usize::MAX)?);
+        } else if argument == "--report" && report.is_none() {
+            report = Some(value(&mut rest, "--report")?);
+        } else {
+            positional(&mut path, argument)?;
+        }
+    }
+    Ok(Command::CheckSizes {
+        path: path.ok_or("missing <PATH>")?,
+        sample: sample.unwrap_or(DEFAULT_SAMPLE),
+        report,
+    })
+}
+
+fn bench(arguments: &[OsString]) -> Result<Command, String> {
+    let mut files = None;
+    let mut seed = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--files" && files.is_none() {
+            files = Some(number(&mut rest, "--files", 0, MAX_BENCH_FILES)?);
+        } else if argument == "--seed" && seed.is_none() {
+            seed = Some(number(&mut rest, "--seed", 0, u64::MAX)?);
+        } else {
+            return Err(format!("unexpected argument: {}", argument.display()));
+        }
+    }
+    Ok(Command::BenchSynthetic {
+        files: files.unwrap_or(DEFAULT_BENCH_FILES),
+        seed: seed.unwrap_or(DEFAULT_SEED),
+    })
+}
+
+/// Takes `argument` as the one `<PATH>`. A bare drive such as `C:` means its root, not the
+/// current directory on that drive.
+fn positional(path: &mut Option<PathBuf>, argument: &OsStr) -> Result<(), String> {
+    let is_option = argument.to_str().is_some_and(|text| text.starts_with("--"));
+    if path.is_some() || argument.is_empty() || is_option {
+        return Err(format!("unexpected argument: {}", argument.display()));
+    }
+    let drive = argument.to_str().and_then(DriveLetter::parse);
+    *path = Some(drive.map_or_else(|| PathBuf::from(argument), DriveLetter::root));
+    Ok(())
+}
+
+fn number<'a, T>(
+    rest: &mut impl Iterator<Item = &'a OsString>,
+    option: &str,
+    min: T,
+    max: T,
+) -> Result<T, String>
+where
+    T: std::str::FromStr + PartialOrd + std::fmt::Display,
+{
+    let text = rest
+        .next()
+        .ok_or_else(|| format!("{option} needs a value"))?;
+    text.to_str()
+        .and_then(|text| text.parse::<T>().ok())
+        .filter(|number| *number >= min && *number <= max)
+        .ok_or_else(|| {
+            format!(
+                "{option} needs a number from {min} to {max}: {}",
+                text.display()
+            )
+        })
 }
 
 fn value<'a>(
@@ -142,6 +286,85 @@ mod tests {
                 report: None,
             })
         );
+    }
+
+    #[test]
+    fn parses_scan_check_sizes_and_bench() {
+        assert_eq!(
+            parse_line(&["scan", "dir"]),
+            Ok(Command::Scan(ScanArgs {
+                path: PathBuf::from("dir"),
+                top: DEFAULT_TOP,
+                threads: None,
+                files: false,
+                report: None,
+            }))
+        );
+        assert_eq!(
+            parse_line(&[
+                "scan",
+                "--files",
+                "--top",
+                "5",
+                "c:",
+                "--threads",
+                "4",
+                "--report",
+                "r"
+            ]),
+            Ok(Command::Scan(ScanArgs {
+                path: PathBuf::from(r"C:\"),
+                top: 5,
+                threads: Some(4),
+                files: true,
+                report: Some(PathBuf::from("r")),
+            }))
+        );
+        assert_eq!(
+            parse_line(&["check-sizes", "d", "--sample", "7"]),
+            Ok(Command::CheckSizes {
+                path: PathBuf::from("d"),
+                sample: 7,
+                report: None,
+            })
+        );
+        assert_eq!(
+            parse_line(&["bench", "synthetic"]),
+            Ok(Command::BenchSynthetic {
+                files: DEFAULT_BENCH_FILES,
+                seed: DEFAULT_SEED,
+            })
+        );
+        assert_eq!(
+            parse_line(&["bench", "synthetic", "--seed", "9", "--files", "100"]),
+            Ok(Command::BenchSynthetic {
+                files: 100,
+                seed: 9,
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_bad_scan_check_sizes_and_bench_input() {
+        let lines: [&[&str]; 14] = [
+            &["scan"],
+            &["scan", ""],
+            &["scan", "a", "b"],
+            &["scan", "--unknown"],
+            &["scan", "a", "--top"],
+            &["scan", "a", "--top", "-1"],
+            &["scan", "a", "--threads", "0"],
+            &["scan", "a", "--files", "--files"],
+            &["check-sizes"],
+            &["check-sizes", "a", "--sample", "0"],
+            &["bench"],
+            &["bench", "other"],
+            &["bench", "synthetic", "--files", "4000000000"],
+            &["bench", "synthetic", "extra"],
+        ];
+        for line in lines {
+            assert!(parse_line(line).is_err(), "{line:?}");
+        }
     }
 
     #[test]
