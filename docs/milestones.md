@@ -89,6 +89,24 @@ Limits:
 - If a deletion is requested and the details are opened before its confirmation appears, the
   deletion is dropped and must be requested again.
 
+## Command line: JSON, tree, drives, help, completion
+
+Added in 0.1.3.
+
+| Part | What was checked | Result |
+|---|---|---|
+| `--json` | every command in Windows PowerShell 5.1 and PowerShell 7 through `ConvertFrom-Json`, with a Korean file name and the code page left as it is; failures are JSON too | RESULT_CI |
+| `hawk tree` | shown and hidden parts add up to each folder (unit test, and on CI at the top level) | RESULT_CI |
+| `hawk drives` | the system drive of the runner | RESULT_CI |
+| Help | the parser accepts every command and option of the table; numbers in the help text are written by hand | PASS |
+| Completion | `TabExpansion2` in both versions of PowerShell | RESULT_CI |
+
+`ci/check-cli.ps1` holds the checks. Limits:
+
+- The output is written when the scan is complete, and `scan --json` cannot be combined with
+  `--report`.
+- `files` and `folders` of `scan` leave out links; those of an entry count them.
+
 ## Known limits
 
 - **The walker overestimates files that Windows compresses transparently** (Compact OS). They
