@@ -236,3 +236,58 @@ fn every_age_and_kind_has_its_own_texts() {
         assert!(!texts[..index].contains(text), "{text:?}");
     }
 }
+
+fn asks_for_empty_folders(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Cleanup(CleanupEffect::ListEmpty { .. })))
+}
+
+#[test]
+fn empty_folders_are_looked_for_only_in_a_complete_tree() {
+    // Until a scan has finished without being cancelled, the tree counts as partial.
+    let (mut state, effects) = with_tree();
+    assert!(state.is_partial());
+    assert!(!asks_for_empty_folders(&effects) && !state.cleanup.finding_empty);
+
+    state.complete = true;
+    let effects = replace_tree(&mut state, Some(sample("C:\\data")));
+    assert!(asks_for_empty_folders(&effects) && state.cleanup.finding_empty);
+    let found = |tree_revision| CleanupAction::EmptyFound {
+        tree_revision,
+        empty: Arc::new(EmptyFolders {
+            total: 1,
+            ..EmptyFolders::default()
+        }),
+    };
+    state.cleanup_action(found(state.tree_revision - 1));
+    assert!(state.cleanup.finding_empty && state.cleanup.empty.total == 0);
+    state.cleanup_action(found(state.tree_revision));
+    assert!(!state.cleanup.finding_empty && state.cleanup.empty.total == 1);
+
+    // A cancelled scan clears the list.
+    state.complete = false;
+    let effects = replace_tree(&mut state, Some(sample("C:\\data")));
+    assert!(!asks_for_empty_folders(&effects) && !state.cleanup.finding_empty);
+    assert_eq!(state.cleanup.empty.total, 0);
+
+    state.cleanup.finding_empty = true;
+    state.handle(Action::WorkerPanicked(Work::Lists, "test".to_string()));
+    assert!(!state.cleanup.finding_empty);
+}
+
+#[test]
+fn the_worker_finds_empty_folders() {
+    let mut tree = sample("C:\\data");
+    let top = tree.root();
+    let id = add(&mut tree, top, "nothing", NodeKind::Dir, 0, 1);
+    let sent = performed(CleanupEffect::ListEmpty {
+        tree_revision: 7,
+        tree: Arc::new(tree),
+    });
+    assert!(matches!(
+        sent.as_slice(),
+        [CleanupAction::EmptyFound { tree_revision: 7, empty }]
+            if empty.entries.len() == 1 && empty.entries[0].id == id
+    ));
+}

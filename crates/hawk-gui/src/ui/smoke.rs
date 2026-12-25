@@ -210,6 +210,7 @@ enum Step {
     Hints,
     OldFiles,
     Builds,
+    EmptyFolders,
     Basket,
     BasketConfirm,
     Changes,
@@ -250,6 +251,7 @@ const STEPS: [(Step, Lang, &str); 52] = [
     (Step::Hints, Lang::En, "hints"),
     (Step::OldFiles, Lang::En, "old_files"),
     (Step::Builds, Lang::En, "builds"),
+    (Step::EmptyFolders, Lang::En, "empty_folders"),
     (Step::Basket, Lang::En, "basket"),
     (Step::BasketConfirm, Lang::En, "basket_confirm"),
     (Step::Changes, Lang::En, "changes"),
@@ -279,6 +281,7 @@ const STEPS: [(Step, Lang, &str); 52] = [
     (Step::Hints, Lang::Ko, "korean_hints"),
     (Step::OldFiles, Lang::Ko, "korean_old_files"),
     (Step::Builds, Lang::Ko, "korean_builds"),
+    (Step::EmptyFolders, Lang::Ko, "korean_empty_folders"),
     (Step::Basket, Lang::Ko, "korean_basket"),
     (Step::Changes, Lang::Ko, "korean_changes"),
     (Step::Compare, Lang::Ko, "korean_compare"),
@@ -487,6 +490,10 @@ impl Smoke {
                 Action::ShowTab(Tab::Hints),
                 Action::Cleanup(CleanupAction::Show(CleanupView::Builds)),
             ],
+            Step::EmptyFolders => vec![
+                Action::ShowTab(Tab::Hints),
+                Action::Cleanup(CleanupAction::Show(CleanupView::Empty)),
+            ],
             Step::Basket => {
                 let mut actions = vec![Action::ShowTab(Tab::Basket)];
                 for &id in state.large_files.iter().take(3) {
@@ -597,7 +604,9 @@ impl Smoke {
                     Action::SetShowUnexplained(false),
                 ]
             }
-            Step::Builds => vec![Action::Cleanup(CleanupAction::Show(CleanupView::Hints))],
+            Step::Builds | Step::EmptyFolders => {
+                vec![Action::Cleanup(CleanupAction::Show(CleanupView::Hints))]
+            }
             Step::BasketConfirm => vec![Action::CloseDialog, Action::Basket(BasketAction::Clear)],
             Step::CompareFolder => vec![Action::Changes(ChangesAction::CloseComparison)],
             Step::AgeColors => vec![Action::SetTreemapAge(false)],
@@ -704,6 +713,20 @@ impl Smoke {
                 let cleanup = &state.cleanup;
                 (cleanup.view == CleanupView::Builds && !cleanup.finding_projects)
                     .then(|| Ok(format!("{} projects", cleanup.projects.len())))
+            }
+            Step::EmptyFolders => {
+                let (cleanup, empty) = (&state.cleanup, &state.cleanup.empty);
+                if cleanup.view != CleanupView::Empty || cleanup.finding_empty {
+                    return None;
+                }
+                let tree = tree?;
+                let wrong = empty.entries.iter().find(|entry| {
+                    tree.kind(entry.id) != NodeKind::Dir || tree.file_count(entry.id) > 0
+                });
+                Some(match wrong {
+                    Some(entry) => Err(format!("{} is not empty", tree.path_lossy(entry.id, '\\'))),
+                    None => Ok(format!("{} listed of {}", empty.entries.len(), empty.total)),
+                })
             }
             Step::Basket => {
                 let (basket, files) = (&state.basket, state.large_files.len().min(3));

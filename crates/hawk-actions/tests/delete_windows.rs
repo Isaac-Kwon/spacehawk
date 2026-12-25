@@ -315,3 +315,51 @@ fn refuses_the_places_of_this_computer() {
         );
     }
 }
+
+#[test]
+fn deletes_empty_folders() {
+    for how in [How::Recycle, How::Permanent] {
+        let scratch = Scratch::profile();
+        let single = scratch.dir("single");
+        let nest = scratch.dir("nest");
+        fs::create_dir_all(nest.join("a").join("b")).expect("folders");
+        let outcomes = delete(vec![scan(&single), scan(&nest)], how);
+        assert!(
+            outcomes.iter().all(|outcome| matches!(
+                (how, outcome),
+                (How::Recycle, Outcome::Recycled { .. })
+                    | (How::Permanent, Outcome::Deleted { .. })
+            )),
+            "{outcomes:?}"
+        );
+        assert!(!single.exists() && !nest.exists());
+    }
+}
+
+#[test]
+fn refuses_an_empty_folder_that_received_a_file() {
+    for how in [How::Recycle, How::Permanent] {
+        let scratch = Scratch::profile();
+        let folder = scratch.dir("folder");
+        let target = scan(&folder);
+        let file = folder.join("precious.txt");
+        fs::write(&file, b"precious").expect("write");
+        let reason = delete(vec![target.clone()], how);
+        assert!(
+            matches!(refused(&reason), Some(Refusal::Changed(_))),
+            "{reason:?}"
+        );
+
+        // The new entry alone is enough, whatever the time of the folder says.
+        let now = scan(&folder);
+        let target = Target {
+            modified: now.modified,
+            ..target
+        };
+        assert_eq!(
+            refused(&delete(vec![target], how)),
+            Some(&Refusal::Changed(Change::Contents))
+        );
+        assert_eq!(fs::read(&file).expect("still there"), b"precious");
+    }
+}

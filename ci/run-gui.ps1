@@ -401,7 +401,8 @@ try {
         Invoke-GuiSmoke 'smoke-fixture' $fixture 240000
         if ($onCi) {
             $lines = @(Read-Lines (Join-Path $OutDir 'smoke-fixture.txt'))
-            foreach ($wanted in '^old_files: ok, [1-9]', '^builds: ok, [1-9]', '^basket: ok, 3 ',
+            foreach ($wanted in '^old_files: ok, [1-9]', '^builds: ok, [1-9]',
+                '^empty_folders: ok, [1-9]', '^basket: ok, 3 ',
                 '^click_block: ok, 1 split', '^click_title: ok, merged',
                 '^compare: ok, [1-9]', '^compare_folder: ok, [1-9]') {
                 $found = @($lines | Where-Object { $_ -cmatch $wanted }).Count -gt 0

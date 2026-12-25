@@ -34,7 +34,7 @@ pub(super) const MODIFIED: Room = Room::new(116.0, 96.0, 1);
 /// The share of the names in the folder tree.
 const TREE_NAMES: f64 = 0.41;
 /// Useless when narrow, and the bottom bar shows the path of the selected file anyway.
-const FOLDER: Room = Room::new(300.0, 180.0, 4);
+pub(super) const FOLDER: Room = Room::new(300.0, 180.0, 4);
 
 /// Rows with a revision that moves only when the data behind them does.
 pub(super) struct Cached {

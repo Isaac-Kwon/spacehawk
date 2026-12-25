@@ -6,6 +6,7 @@ mod mft_builder;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use hawk_model::empty::empty_folders;
 use hawk_model::synth::Rng;
 use hawk_model::{NodeFlags, NodeId, NodeKind, Tree};
 use hawk_scan::mft::MftScanner;
@@ -64,6 +65,11 @@ fn expect(result: &ScanResult, expected: &[(&str, u64, u64, NodeFlags)]) {
         .map(|&(path, logical, allocated, flags)| (path.to_string(), (logical, allocated, flags)))
         .collect();
     assert_eq!(listing(&result.tree), expected);
+}
+
+fn has_lost_entries(result: &ScanResult) -> bool {
+    let tree = &result.tree;
+    tree.flags(tree.root()).contains(NodeFlags::ENTRIES_LOST)
 }
 
 fn find(tree: &Tree, name: &str) -> NodeId {
@@ -369,6 +375,7 @@ fn collects_entries_without_a_folder() {
     let found: Vec<String> = listing(&result.tree).into_keys().collect();
     assert_eq!(found, expected);
     assert_eq!(summary(&result).orphans, 7);
+    assert!(has_lost_entries(&result));
     assert_eq!(result.tree.total_allocated(result.tree.root()), 7 * CLUSTER);
 }
 
@@ -389,6 +396,35 @@ fn leaves_out_and_counts_damaged_records() {
     let result = scan(image);
     expect(&result, &[("good", 0, 0, PLAIN)]);
     assert_eq!(summary(&result).bad_records, 3);
+    assert!(has_lost_entries(&result));
+}
+
+/// The folder of a file whose record is damaged looks empty, and must not be reported so.
+#[test]
+fn a_damaged_record_leaves_no_folder_known_to_be_empty() {
+    let image = || {
+        let mut image = Image::new(Layout::default());
+        image.put(24, &Record::dir(1).name(ROOT, WIN32, "folder"));
+        image.put(25, &Record::file(1).name((24, 1), WIN32, "precious"));
+        image.put(26, &Record::dir(1).name(ROOT, WIN32, "empty"));
+        image
+    };
+    let healthy = scan(image());
+    let found = empty_folders(&healthy.tree, 10);
+    let names: Vec<String> = found
+        .entries
+        .iter()
+        .map(|entry| healthy.tree.name_lossy(entry.id))
+        .collect();
+    assert_eq!(names, ["empty"]);
+
+    let mut damaged = image();
+    let at = damaged.position(25 * 1024 + 1022);
+    damaged.bytes[at] ^= 0xFF;
+    let result = scan(damaged);
+    assert_eq!(result.tree.file_count(result.tree.root()), 0);
+    let found = empty_folders(&result.tree, 10);
+    assert!(found.lost && found.entries.is_empty());
 }
 
 #[test]
@@ -442,6 +478,7 @@ fn supports_other_sector_cluster_and_record_sizes() {
         let summary = summary(&result);
         assert_eq!(summary.mft_allocated, mft_bytes, "{context}");
         assert_eq!((summary.orphans, summary.bad_records), (0, 0), "{context}");
+        assert!(!has_lost_entries(&result), "{context}");
         assert_eq!(result.volume.cluster_size, cluster, "{context}");
     }
 }

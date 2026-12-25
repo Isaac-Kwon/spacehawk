@@ -1,4 +1,5 @@
-//! The cleanup tab: the hints, old files and build output, one of them at a time.
+//! The cleanup tab: the hints, old files, build output and empty folders, one of them at a
+//! time.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use hawk_model::{NodeId, Tree};
 use windows_reactor::*;
 
 use super::chrome::entry_menu;
+use super::empty::{self, EmptySource};
 use super::keys::{ListKey, moved};
 use super::list::{CellContent, Column, ListEvent, ListInput, RowContent, RowList, Rows};
 use super::lists::{
@@ -22,10 +24,11 @@ use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Action, AppState, Origin};
 use crate::app::view::marks_signs;
 
-const VIEWS: [(CleanupView, Text); 3] = [
+const VIEWS: [(CleanupView, Text); 4] = [
     (CleanupView::Hints, Text::ViewHints),
     (CleanupView::Old, Text::ViewOld),
     (CleanupView::Builds, Text::ViewBuilds),
+    (CleanupView::Empty, Text::ViewEmpty),
 ];
 
 /// The kind of an artifact, or when the sources of its project changed. The least width shows
@@ -39,6 +42,7 @@ pub(crate) enum CleanupMessage {
     Age(Option<usize>),
     Old(ListEvent),
     Builds(ListEvent),
+    Empty(ListEvent),
 }
 
 /// The rows of the lists of this tab, except for the hints.
@@ -46,6 +50,7 @@ pub(crate) struct CleanupSource {
     old: Cached,
     builds: Cached,
     build_rows: Rc<Vec<BuildRow>>,
+    pub(super) empty: EmptySource,
 }
 
 impl CleanupSource {
@@ -54,11 +59,13 @@ impl CleanupSource {
             old: Cached::new(),
             builds: Cached::new(),
             build_rows: Rc::default(),
+            empty: EmptySource::new(),
         }
     }
 
     /// Brings the rows up to date after every action; must be cheap when nothing changed.
     pub(crate) fn refresh(&mut self, state: &AppState) {
+        self.empty.refresh(state);
         let lang = state.lang;
         let revision = state.tree_revision;
         let tree = state.tree.as_ref();
@@ -357,10 +364,16 @@ pub(crate) fn page(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vi
             .on_selected_text_changed(context.callback(|caption: Option<Rc<str>>| {
                 Message::Cleanup(CleanupMessage::View(caption))
             }));
+    // In a narrow panel the last captions are reached by scrolling.
+    let bar = ScrollViewer::new()
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .content(bar);
     let content = match state.cleanup.view {
         CleanupView::Hints => hints(state, ui, context),
         CleanupView::Old => old(state, ui, context),
         CleanupView::Builds => builds(state, ui, context),
+        CleanupView::Empty => empty::page(state, ui, context),
     };
     Grid::new()
         .rows([GridLength::Auto, GridLength::STAR])
@@ -368,7 +381,7 @@ pub(crate) fn page(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vi
         .into()
 }
 
-fn small(text: &str) -> TextBlock {
+pub(super) fn small(text: &str) -> TextBlock {
     TextBlock::new()
         .text(text)
         .font_size(12.0)
@@ -484,6 +497,13 @@ impl Root {
                 let count = old.entries.len();
                 let entry = |index: usize| old.entries.get(index).map(|entry| entry.id);
                 self.entry_event(event, selected_old(&self.state), count, entry, context);
+            }
+            CleanupMessage::Empty(event) => {
+                let empty = Arc::clone(&self.state.cleanup.empty);
+                let count = empty.entries.len();
+                let entry = |index: usize| empty.entries.get(index).map(|entry| entry.id);
+                let current = empty::selected(&self.state);
+                self.entry_event(event, current, count, entry, context);
             }
             CleanupMessage::Builds(event) => {
                 let rows = Rc::clone(&self.ui.cleanup.build_rows);

@@ -1,4 +1,4 @@
-//! What may be worth cleaning up: hints, old files and build output.
+//! What may be worth cleaning up: hints, old files, build output and empty folders.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use hawk_model::Tree;
 use hawk_model::age::{OldEntries, TICKS_PER_DAY, old_entries};
 use hawk_model::artifacts::{ArtifactKind, Project, find_projects};
+use hawk_model::empty::{EmptyFolders, empty_folders};
 
 use super::i18n::Text;
 use super::state::{Action, AppState, Effect, Latest};
@@ -13,6 +14,8 @@ use super::worker::filetime;
 
 /// Most entries in the list of old files.
 pub(crate) const OLD_LIMIT: usize = 1000;
+/// Most entries in the list of empty folders.
+pub(crate) const EMPTY_LIMIT: usize = 1000;
 
 /// The list shown in the cleanup tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,6 +24,7 @@ pub(crate) enum CleanupView {
     Hints,
     Old,
     Builds,
+    Empty,
 }
 
 /// How long nothing was modified.
@@ -80,11 +84,16 @@ pub(crate) struct Cleanup {
     pub(crate) old: Arc<OldEntries>,
     /// Projects with build output, largest first.
     pub(crate) projects: Arc<Vec<Project>>,
+    /// Folders without files. Nothing for a partial tree, in which folders that were not
+    /// reached yet look empty.
+    pub(crate) empty: Arc<EmptyFolders>,
     pub(crate) requests: Latest,
     /// The old files are being looked for; `old` may still be the list for another age.
     pub(crate) finding_old: bool,
     /// The build output is being looked for.
     pub(crate) finding_projects: bool,
+    /// The empty folders are being looked for.
+    pub(crate) finding_empty: bool,
     /// The tree the lists are about. A partial tree is not searched.
     searched: Option<u64>,
 }
@@ -102,6 +111,10 @@ pub(crate) enum CleanupAction {
         tree_revision: u64,
         projects: Arc<Vec<Project>>,
     },
+    EmptyFound {
+        tree_revision: u64,
+        empty: Arc<EmptyFolders>,
+    },
 }
 
 pub(crate) enum CleanupEffect {
@@ -112,6 +125,10 @@ pub(crate) enum CleanupEffect {
         age: OldAge,
     },
     FindProjects {
+        tree_revision: u64,
+        tree: Arc<Tree>,
+    },
+    ListEmpty {
         tree_revision: u64,
         tree: Arc<Tree>,
     },
@@ -146,19 +163,32 @@ impl AppState {
                     self.cleanup.finding_projects = false;
                 }
             }
+            CleanupAction::EmptyFound {
+                tree_revision,
+                empty,
+            } => {
+                if tree_revision == self.tree_revision {
+                    self.cleanup.empty = empty;
+                    self.cleanup.finding_empty = false;
+                }
+            }
         }
         Vec::new()
     }
 
-    /// Called when `tree` was cleared or replaced by a finished one (not by a partial one).
+    /// Called when `tree` was cleared or replaced by the last one of a scan (not by one that
+    /// arrives while it runs). After a cancelled scan the tree is still partial.
     pub(crate) fn cleanup_tree_changed(&mut self) -> Vec<Effect> {
         let tree_revision = self.tree_revision;
         let tree = self.tree.clone();
+        let whole = tree.clone().filter(|_| !self.is_partial());
         let cleanup = &mut self.cleanup;
         cleanup.old = Arc::default();
         cleanup.projects = Arc::default();
+        cleanup.empty = Arc::default();
         cleanup.finding_old = false;
         cleanup.finding_projects = tree.is_some();
+        cleanup.finding_empty = whole.is_some();
         cleanup.searched = tree.is_some().then_some(tree_revision);
         // Searches of the old tree need not start any more.
         cleanup.requests.next();
@@ -169,7 +199,17 @@ impl AppState {
                 tree,
             })
         });
-        self.find_old().into_iter().chain(projects).collect()
+        let empty = whole.map(|tree| {
+            Effect::Cleanup(CleanupEffect::ListEmpty {
+                tree_revision,
+                tree,
+            })
+        });
+        self.find_old()
+            .into_iter()
+            .chain(projects)
+            .chain(empty)
+            .collect()
     }
 
     /// Looks for old files, if the tree is a finished one.
@@ -213,6 +253,13 @@ pub(crate) fn perform(effect: CleanupEffect, send: &dyn Fn(Action)) {
         } => CleanupAction::ProjectsFound {
             tree_revision,
             projects: Arc::new(find_projects(&tree)),
+        },
+        CleanupEffect::ListEmpty {
+            tree_revision,
+            tree,
+        } => CleanupAction::EmptyFound {
+            tree_revision,
+            empty: Arc::new(empty_folders(&tree, EMPTY_LIMIT)),
         },
     };
     send(Action::Cleanup(found));

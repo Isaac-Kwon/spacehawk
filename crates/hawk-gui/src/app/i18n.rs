@@ -405,6 +405,18 @@ texts! {
     BuildVenvAdvice: "가상 환경을 새로 만들고 requirements.txt로 패키지를 다시 설치하세요. 이런 목록 파일이 없으면 설치된 패키지를 먼저 적어 두세요.", "Create it again and install the packages from requirements.txt. Without such a file, note the installed packages first.";
     BuildPycache: "Python 캐시(__pycache__)", "Python cache (__pycache__)";
     BuildPycacheAdvice: "Python이 필요할 때 자동으로 다시 만듭니다.", "Python makes it again when needed.";
+    // app-empty
+    ViewEmpty: "빈 폴더", "Empty folders";
+    EmptyHelp: "하위 폴더까지 파일이 하나도 없는 폴더입니다. 프로그램에 따라 빈 폴더가 있어야 제대로 동작하기도 하니, 어디에 쓰는 폴더인지 모르면 그대로 두세요. 삭제해도 늘어나는 공간은 거의 없습니다.",
+        "Folders without a single file, also in the folders inside them. Some programs expect their empty folders, so leave a folder alone if you do not know what it is for. Deleting them frees almost no space.";
+    ColumnInside: "안의 폴더", "Folders inside";
+    NoEmpty: "빈 폴더가 없습니다.", "No empty folders were found.";
+    EmptyPartial: "검사가 끝나지 않아 빈 폴더를 찾지 않았습니다. 아직 검사하지 않은 폴더도 비어 있는 것처럼 보이기 때문입니다. 끝까지 검사하면 여기에 표시됩니다.",
+        "Empty folders are listed only after a complete scan, because folders that were not reached yet look empty too.";
+    EmptyLost: "파일 시스템에서 읽지 못했거나 위치를 알 수 없는 항목이 있어 해당 드라이브의 빈 폴더는 표시하지 않습니다. 드라이브 대신 폴더를 지정해 검사해 보세요.",
+        "Some records of the file system could not be read or belong to no known folder, so empty folders of that drive are not listed. Try scanning a folder instead of the drive.";
+    EmptyProgramPlace: "Windows나 프로그램이 사용하는 위치라서 빈 폴더를 표시하지 않습니다.",
+        "This place belongs to Windows or to programs, so its empty folders are not listed.";
     // app-changes
     SaveSnapshot: "스냅샷 저장", "Save snapshot";
     SnapshotSaved: "스냅샷을 저장했습니다: {0}", "Snapshot saved to {0}";
