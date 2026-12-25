@@ -79,6 +79,8 @@ struct Fake {
     exact: HashMap<PathBuf, u64>,
     /// What folders say about themselves, where the listing of the parent lags behind.
     own_modified: HashMap<PathBuf, u64>,
+    /// Folders with an entry that cannot be read.
+    damaged: Vec<PathBuf>,
     cluster: Option<u64>,
     file_system: Option<&'static str>,
     cancel_at: Option<(PathBuf, CancelToken)>,
@@ -109,7 +111,7 @@ impl DirSource for &Fake {
             .ok_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied))?;
         Ok(Listing {
             entries: entries.iter().map(Entry::info).collect(),
-            entry_errors: 0,
+            entry_errors: u32::from(self.damaged.iter().any(|damaged| damaged == path)),
         })
     }
 
@@ -236,6 +238,43 @@ fn sample_with_exact() -> Fake {
     let mut fake = sample();
     fake.exact.insert(root().join("disk.vhdx"), 131_072);
     fake
+}
+
+/// Whatever could not be read must not look like an empty folder.
+#[test]
+fn only_folders_that_were_read_completely_are_reported_as_empty() {
+    let root = root();
+    let mut fake = Fake::default().with(
+        &root,
+        vec![
+            dir("empty"),
+            dir("locked"),
+            dir("damaged"),
+            dir("outer"),
+            link("link", true),
+        ],
+    );
+    for name in ["empty", "damaged", "outer/inner"] {
+        fake = fake.with(&root.join(name), Vec::new());
+    }
+    fake = fake.with(&root.join("outer"), vec![dir("inner"), dir("locked too")]);
+    fake.damaged.push(root.join("damaged"));
+    let result = scan(&fake);
+    let tree = &result.tree;
+    assert_eq!(result.stats.entry_errors, 1);
+    let flags = |name| tree.flags(find(tree, &[name]));
+    assert_eq!(flags("damaged"), NodeFlags::ENTRIES_MISSING);
+    assert_eq!(flags("locked"), NodeFlags::UNREADABLE);
+    let mut found: Vec<NodeId> = hawk_model::empty::empty_folders(tree, 10)
+        .entries
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [find(tree, &["empty"]), find(tree, &["outer", "inner"])]
+    );
 }
 
 #[test]

@@ -412,6 +412,9 @@ impl Builder<'_> {
     fn append(&mut self, parent: NodeId, listed: Listed) -> Result<Vec<Job>, ScanError> {
         self.stats.entry_errors += u64::from(listed.entry_errors);
         self.stats.exact_queries += listed.exact_queries;
+        if listed.entry_errors > 0 {
+            self.tree.set_flags(parent, NodeFlags::ENTRIES_MISSING);
+        }
         let mut jobs = Vec::new();
         let (mut files, mut dirs, mut bytes) = (0_u64, 0_u64, 0_u64);
         for child in listed.children {

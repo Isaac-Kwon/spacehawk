@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
-use hawk_model::Tree;
+use hawk_model::{NodeFlags, Tree};
 use hawk_platform::DriveLetter;
 use hawk_platform::fs::name_to_wide;
 use hawk_platform::volume::Volume;
@@ -195,7 +195,13 @@ impl Scanner for MftScanner {
             summary.bad_records = summary.bad_records.saturating_add(built.lost_extensions);
             // Only a missing number, not a failed scan, if it cannot be read.
             summary.free_clusters = free_clusters(&disk, &geometry, &mft, cancel).ok();
-            (built.tree, built.stats)
+            let mut tree = built.tree;
+            // What a damaged record described, or where an orphan belongs, may be in any
+            // folder, so no folder is known to be complete.
+            if summary.bad_records > 0 || summary.orphans > 0 {
+                tree.set_flags(tree.root(), NodeFlags::ENTRIES_LOST);
+            }
+            (tree, built.stats)
         };
         stats.cancelled = cancel.is_cancelled();
         stats.elapsed = started.elapsed();

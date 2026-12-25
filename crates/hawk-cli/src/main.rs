@@ -9,6 +9,7 @@ mod builds_cmd;
 mod check_sizes;
 mod compare;
 mod diff_cmd;
+mod empty_cmd;
 mod export_cmd;
 mod feasibility;
 mod hints_cmd;
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
         Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),
+        Ok(Command::Empty(arguments)) => empty_cmd::run(&arguments),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
         Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),

@@ -48,6 +48,10 @@ impl NodeFlags {
     /// A further name of a file whose size is counted at another of its names; this
     /// node's own sizes are 0.
     pub const HARD_LINK: Self = Self(1 << 8);
+    /// A listed folder in which single entries could not be read. They are missing.
+    pub const ENTRIES_MISSING: Self = Self(1 << 9);
+    /// On the root of a scan: entries are missing, and it is not known from which folders.
+    pub const ENTRIES_LOST: Self = Self(1 << 10);
 
     /// Whether every bit of `other` is set.
     pub fn contains(self, other: Self) -> bool {

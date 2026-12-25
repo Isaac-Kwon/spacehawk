@@ -176,7 +176,7 @@ const FOLDERS: [(&str, u32); 4] = [
     ("CMakeFiles", CMAKE_FILES),
 ];
 
-const INSTALL_PLACES: [&str; 6] = [
+pub(crate) const INSTALL_PLACES: [&str; 6] = [
     "Program Files",
     "Program Files (x86)",
     "ProgramData",
@@ -419,12 +419,12 @@ fn artifact_kind(name: &[u8], own: u32, beside: u32, project: u32) -> Option<Art
     (own & MARKERS & !generated == 0).then_some(kind)
 }
 
-fn is_named(name: &[u8], wanted: &str) -> bool {
+pub(crate) fn is_named(name: &[u8], wanted: &str) -> bool {
     name.eq_ignore_ascii_case(wanted.as_bytes())
 }
 
 /// The parts of a path. An ordinary name is its own only part.
-fn parts(name: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
+pub(crate) fn parts(name: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
     name.split(|&byte| byte == b'\\' || byte == b'/')
         .filter(|part| !part.is_empty())
 }
