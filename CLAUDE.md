@@ -160,16 +160,19 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo run --locked -p xtask -- enforce
 cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only <exe>...
+hawk help [<command>]
+hawk completions powershell
 hawk scan <PATH> [--mft|--walk]
+hawk tree <PATH> [--depth N] [--top N] [--min SIZE] [--files]
+hawk find <PATH> <QUERY> [--files|--folders] [--top N]
+hawk drives
+hawk types|info|hints|empty <PATH>
 hawk compare <DRIVE>
 hawk old <PATH> [--days N] [--top N]
 hawk builds <PATH> [--top N]
-hawk find <PATH> <QUERY> [--files|--folders] [--top N] [--mft|--walk]
-hawk types <PATH> [--mft|--walk]
-hawk empty <PATH> [--top N] [--mft|--walk]
-hawk info <PATH>
 hawk snapshot <PATH> --out <file> [--force]
 hawk diff <OLD> <NEW> [--depth N] [--top N]
+hawk export <PATH> --csv|--json <file> [--folders-only] [--force]
 hawk reconcile <DRIVE> [--report <path>]
 spacehawk --smoke <DIR> --report <path> [--auto-exit-ms N]
 ci/run-gui.ps1
@@ -179,6 +182,10 @@ hawk feasibility recycle [--dir <dir>] [--report <path>]
 hawk feasibility alloc-size [--dir <dir>] [--report <path>]
 ci/run-feasibility.ps1 [-BinDir target\release] [-OutDir feasibility-out] [-Drive C:]
 ```
+
+`scan`, `tree`, `find`, `types`, `drives`, `info`, `hints`, `old`, `builds`, `empty` and `diff`
+also take `--json` (`json_out.rs`). A new `hawk` command needs a row in the table of
+`crates/hawk-cli/src/help.rs`; help and completion are made from it.
 
 Feasibility programs print `key: value` lines ending in `RESULT: PASS|FAIL|SKIP` and exit
 with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP). The harness adds the status HAZARD for a
