@@ -17,6 +17,7 @@ dependencies = [
  "hawk-model",
  "hawk-platform",
  "hawk-scan",
+ "hawk-treemap",
 ]
 
 [[package]]
@@ -55,6 +56,9 @@ dependencies = [
 [[package]]
 name = "hawk-treemap"
 version = "0.1.0"
+dependencies = [
+ "hawk-model",
+]
 
 [[package]]
 name = "windows"
