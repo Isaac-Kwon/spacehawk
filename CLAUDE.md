@@ -26,6 +26,7 @@ Decisions taken for the owner (told to the owner, not objected to; the owner may
   `gh run download <id>`.
 - Because nothing is compiled locally, open the crate source and confirm every external
   signature, module path, trait bound and feature gate before using it.
+- Commit and push without asking first, with the owner as the author (owner, 2026-12-25).
 - **Commit in detail** (what and why) and **push frequently** to
   `github.com/Isaac-Kwon/spacehawk`, branch `main`.
 - **Never add a dependency and never install anything without asking first.**
@@ -149,6 +150,11 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo run --locked -p xtask -- enforce
 cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only <exe>...
+hawk scan <PATH> [--mft|--walk]
+hawk compare <DRIVE>
+hawk reconcile <DRIVE> [--report <path>]
+spacehawk --smoke <DIR> --report <path> [--auto-exit-ms N]
+ci/run-gui.ps1
 hawk feasibility boot-sector <DRIVE> [--report <path>]
 hawk feasibility volume-props <DRIVE> [--report <path>]
 hawk feasibility recycle [--dir <dir>] [--report <path>]
@@ -173,8 +179,8 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 | `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
 | `ci/` | Scripts used by CI, including the feasibility harness | |
-| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
-| `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility` | |
+| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M6), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
+| `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility`, `m1`, `gui` | |
 
 ## Facts to remember
 

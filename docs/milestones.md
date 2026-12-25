@@ -2,12 +2,12 @@
 
 Measured on GitHub's `windows-2025` runner (elevated, C: with 149.8 GiB and about 1.24 million
 files) in the CI run of commit `08840dd`, unless another source is named. Nothing here was
-measured on the reference PC.
+measured on the reference PC. The first run with every job green is the one of commit `8305102`.
 
 | Milestone | What was checked | Result |
 |---|---|---|
 | M1 walker | `check-sizes` on the fixture | 10 of 10 files exact |
-| M1 walker | `scan C:\` | 262 to 296 s, 18 folders skipped |
+| M1 walker | `scan C:\` | 232 to 309 s in four runs, 18 folders skipped |
 | M2 GUI | smoke test on a fixture, `C:\Program Files` and `C:\` | PASS |
 | M3 treemap | 2 million synthetic files at 3840x2160 (run of `8afccf5`) | layout 0.47 s, render 0.29 s, both on a worker thread; hit test and selection 3.6 us at the 99th percentile |
 | M4 MFT | scan of C: | 3.6 to 9 s; no bad records, no orphans |
