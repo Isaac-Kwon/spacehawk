@@ -11,7 +11,7 @@
       1. hawk scan of a fixture folder with known files (largest children, largest files)
       2. hawk check-sizes of the fixture
       3. hawk check-sizes of C:\Windows\System32 and of Program Files (real data)
-      4. a timed hawk scan of C:\ (15 minute limit)
+      4. a timed hawk scan of C:\, stopped after -ScanSeconds (4 minutes by default)
       5. hawk bench synthetic with 2,000,000 files
 
     Every step runs even when an earlier one failed. Reports (*.txt), output logs (*.log)
@@ -29,7 +29,11 @@
 [CmdletBinding()]
 param(
     [string]$BinDir = 'target\release',
-    [string]$OutDir = 'm1-out'
+    [string]$OutDir = 'm1-out',
+    # The walk of C:\ on a hosted runner can take a quarter of an hour. It is informational,
+    # so it must not hold up the job; a longer limit is a choice of whoever starts the script.
+    [ValidateRange(1, 3600)]
+    [int]$ScanSeconds = 240
 )
 
 $ErrorActionPreference = 'Stop'
@@ -268,16 +272,24 @@ try {
 
     Invoke-Step -Name 'check-sizes-system32' `
         -Arguments @('check-sizes', (Join-Path $env:SystemRoot 'System32'), '--sample', '3000') `
-        -TimeoutSeconds 600 -KeyPattern $sizeKeys -Report
+        -TimeoutSeconds 180 -KeyPattern $sizeKeys -Report
     Invoke-Step -Name 'check-sizes-program-files' `
         -Arguments @('check-sizes', $env:ProgramFiles, '--sample', '3000') `
-        -TimeoutSeconds 600 -KeyPattern $sizeKeys -Report
+        -TimeoutSeconds 180 -KeyPattern $sizeKeys -Report
 
-    Invoke-Step -Name 'scan-c' -Arguments @('scan', 'C:\', '--walk', '--top', '30') `
-        -TimeoutSeconds 900 -KeyPattern $scanKeys -Report
+    Invoke-Step -Name 'scan-c' -Arguments @('scan', 'C:\', '--mft', '--top', '30') `
+        -TimeoutSeconds $ScanSeconds -KeyPattern $scanKeys -Report
+
+    # Runs both scanners, so it also times the walk of the whole volume.
+    Invoke-Step -Name 'compare-c' -Arguments @('compare', 'C:', '--top', '40') `
+        -TimeoutSeconds $ScanSeconds -KeyPattern '^(walk|mft|total|difference|unexplained)[a-z_]*:' -Report
+    Invoke-Step -Name 'reconcile-c' -Arguments @('reconcile', 'C:') `
+        -TimeoutSeconds 180 -KeyPattern '^[a-z_]+: ' -Report
+    Invoke-Step -Name 'bench-treemap' -Arguments @('bench', 'treemap', '--files', '2000000') `
+        -TimeoutSeconds 300 -KeyPattern '^[A-Za-z][A-Za-z0-9_ /()-]*: ' -Required
 
     Invoke-Step -Name 'bench-synthetic' -Arguments @('bench', 'synthetic', '--files', '2000000') `
-        -TimeoutSeconds 600 -KeyPattern '^[A-Za-z][A-Za-z0-9_ /()-]*: ' -Required
+        -TimeoutSeconds 300 -KeyPattern '^[A-Za-z][A-Za-z0-9_ /()-]*: ' -Required
 }
 finally {
     # Only the folder this run created is removed.

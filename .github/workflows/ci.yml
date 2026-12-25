@@ -274,7 +274,8 @@ jobs:
   m1:
     name: M1 scan checks (Windows)
     runs-on: windows-2025
-    timeout-minutes: 75
+    # The slowest steps of run-m1.ps1 have their own limits; together they fit in here.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -316,4 +317,64 @@ jobs:
             cat m1-out/summary.md >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No M1 summary was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  gui:
+    name: Interface checks (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      # Keep in step with the job `feasibility`.
+      WINDOWS_APP_RUNTIME_VERSION: "2.6.4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      - name: Build the release application
+        run: cargo build --locked --release -p hawk-gui --bins
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\windows-app-runtime
+          key: windows-app-runtime-nupkg-${{ env.WINDOWS_APP_RUNTIME_VERSION }}
+
+      # Windows PowerShell 5.1: the Appx module is unreliable in PowerShell 7.
+      - name: Install the Windows App Runtime
+        shell: powershell
+        run: ./ci/install-windows-app-runtime.ps1 -Version $env:WINDOWS_APP_RUNTIME_VERSION -CacheDir "$env:RUNNER_TEMP\windows-app-runtime"
+
+      - name: Run the interface checks
+        shell: powershell
+        run: ./ci/run-gui.ps1
+
+      - name: Upload interface results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gui-results
+          path: gui-out
+          if-no-files-found: warn
+
+      - name: Add the interface summary to the job summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f gui-out/summary.md ]]; then
+            cat gui-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No interface summary was produced." >> "$GITHUB_STEP_SUMMARY"
           fi

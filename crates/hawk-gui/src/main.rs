@@ -1,40 +1,44 @@
 #![forbid(unsafe_code)]
 #![windows_subsystem = "windows"]
 
-//! The spacehawk application. M0 has only an empty shell; the real interface starts in M2.
+//! The spacehawk application. [`app`] holds what it knows and does, [`ui`] what it shows.
 
-use windows_reactor::*;
-
-// Not used until the views are connected to it.
-#[allow(dead_code)]
 mod app;
+mod ui;
 
-struct Shell;
+use std::io::Write as _;
 
-impl Component for Shell {
-    type Input = ();
-    type Message = ();
+use ui::root::{Root, Start};
+use ui::smoke;
+use windows_reactor::App;
 
-    fn create(_input: &(), _context: &ComponentContext<Self>) -> Self {
-        Self
-    }
-
-    fn view(&self, _input: &(), context: &mut ViewContext<Self>) -> View {
-        let content = StackPanel::new()
-            .margin(Thickness::uniform(16.0))
-            .spacing(8.0)
-            .children((
-                "spacehawk",
-                concat!("Version ", env!("CARGO_PKG_VERSION")),
-                "Milestone M0 contains only the skeleton.",
-            ));
-        context.window_frame("spacehawk", content)
-    }
-}
+/// Exit code for a wrong command line.
+const USAGE: i32 = 2;
 
 fn main() {
-    // There is no console to print to; the exit code is the only channel for a failure.
-    if App::run_component::<Shell>(()).is_err() {
+    let options = match smoke::Options::parse(std::env::args_os().skip(1)) {
+        Ok(options) => options,
+        Err(message) => {
+            // Seen only when the output is redirected; the program has no console.
+            _ = writeln!(std::io::stderr(), "{message}");
+            std::process::exit(USAGE);
+        }
+    };
+    let start = match &options {
+        Some(options) => {
+            smoke::begin(options);
+            Start::Smoke(options.folder.clone())
+        }
+        None => Start::Normal,
+    };
+    let result = App::run_component::<Root>(start);
+    if options.is_some() {
+        let problem = result
+            .err()
+            .map(|error| format!("windows-reactor: {error}"));
+        std::process::exit(smoke::finish(problem));
+    }
+    if result.is_err() {
         std::process::exit(1);
     }
 }

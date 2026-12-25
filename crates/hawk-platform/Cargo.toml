@@ -14,6 +14,9 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
+    # The clipboard (copy path).
+    "ApplicationModel",
+    "ApplicationModel_DataTransfer",
     "Foundation",
     "Foundation_Collections",
     "Storage",
