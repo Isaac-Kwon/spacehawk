@@ -732,7 +732,11 @@ fn plan_delete(
 }
 
 /// A copy of the tree without the entries that are gone, or `None` if there are none.
-fn without_deleted(tree: &Tree, nodes: &[NodeId], outcomes: &[Outcome]) -> Option<Arc<Tree>> {
+pub(super) fn without_deleted(
+    tree: &Tree,
+    nodes: &[NodeId],
+    outcomes: &[Outcome],
+) -> Option<Arc<Tree>> {
     let mut current: Option<Tree> = None;
     for &node in nodes {
         let path = tree.path_wide(node);

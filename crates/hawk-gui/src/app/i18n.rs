@@ -359,6 +359,10 @@ texts! {
     HintHibernation: "최대 절전 모드 파일", "Hibernation file";
     HintHibernationHelp: "최대 절전 모드와 빠른 시작에서 메모리 내용을 저장하는 파일입니다. 직접 삭제하지 마세요. 최대 절전 모드를 사용하지 않는다면 관리자 권한으로 연 터미널에서 powercfg /h off를 실행하세요. Windows가 파일을 제거하며, 빠른 시작도 함께 꺼집니다. powercfg /h on으로 되돌릴 수 있습니다.",
         "Holds the contents of memory during hibernation and fast startup. Never delete the file by hand. If you do not use hibernation, run \"powercfg /h off\" in a terminal opened as administrator, and Windows removes the file. This also turns off fast startup. \"powercfg /h on\" turns both back on.";
+    // app-basket
+    BasketAdded: "바구니에 담았습니다. 항목 {0}개, 디스크 할당 크기 {1}", "Added to the basket. Items: {0}, {1} on disk";
+    BasketHasIt: "이미 바구니에 담긴 항목입니다.", "This is already in the basket.";
+    BasketFull: "바구니에는 항목을 {0}개까지만 담을 수 있습니다.", "The basket holds at most {0} items.";
 }
 
 /// The text in the given language.
