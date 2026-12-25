@@ -59,7 +59,7 @@ fn export(arguments: &ExportArgs, report: &mut Report) -> Result<(), String> {
 }
 
 /// Whether the target is free, or may be replaced and is an ordinary file.
-fn check_target(target: &Path, force: bool) -> io::Result<()> {
+pub(crate) fn check_target(target: &Path, force: bool) -> io::Result<()> {
     match fs::symlink_metadata(target) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
@@ -77,7 +77,7 @@ fn check_target(target: &Path, force: bool) -> io::Result<()> {
 
 /// Lets `write` fill a temporary file next to `target` and then renames it, so that the
 /// target is never incomplete. An existing file is replaced only with `force`.
-fn write_file(
+pub(crate) fn write_file(
     target: &Path,
     force: bool,
     write: impl FnOnce(&mut File) -> io::Result<()>,

@@ -442,7 +442,7 @@ where
         })
 }
 
-fn value<'a>(
+pub(crate) fn value<'a>(
     rest: &mut impl Iterator<Item = &'a OsString>,
     option: &str,
 ) -> Result<PathBuf, String> {

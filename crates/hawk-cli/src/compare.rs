@@ -430,7 +430,7 @@ impl Comparison {
 }
 
 /// A difference in bytes with its sign, in binary units.
-fn signed(bytes: i128) -> String {
+pub(crate) fn signed(bytes: i128) -> String {
     let size = human_bytes(u64::try_from(bytes.unsigned_abs()).unwrap_or(u64::MAX));
     match bytes.signum() {
         -1 => format!("-{size}"),
