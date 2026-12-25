@@ -1,5 +1,6 @@
 //! What the scan knew about an item to delete.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -41,7 +42,9 @@ impl Target {
             path: full_path(tree, id),
             is_dir,
             is_link: tree.flags(id).contains(NodeFlags::LINK),
-            size: tree.total_logical(id),
+            size: linked_sizes(tree, &[id])
+                .size(tree, id)
+                .unwrap_or(tree.total_logical(id)),
             created: tree.created(id),
             modified: tree.modified(id),
             attributes: tree.attributes(id),
@@ -60,15 +63,15 @@ impl Target {
     }
 }
 
-/// The names from the last one that is a whole path (`C:\`, or the folder scanned)
-/// downwards. A tree joined from several drives has a synthetic root above those.
+/// The names from the first one that is a whole path (`C:\`, or the folder scanned)
+/// downwards. Later ones do not count: a damaged volume can have such a name. A tree joined from several drives has a synthetic root above those.
 fn full_path(tree: &Tree, id: NodeId) -> Vec<u16> {
     const BACKSLASH: u16 = b'\\' as u16;
     const COLON: u16 = b':' as u16;
     let names = tree.path_components(id);
     let start = names
         .iter()
-        .rposition(|name| matches!(name.as_slice(), [_, COLON, BACKSLASH, ..]))
+        .position(|name| matches!(name.as_slice(), [_, COLON, BACKSLASH, ..]))
         .unwrap_or(0);
     let mut path: Vec<u16> = Vec::new();
     for name in names.iter().skip(start) {
@@ -78,6 +81,62 @@ fn full_path(tree: &Tree, id: NodeId) -> Vec<u16> {
         path.extend_from_slice(name);
     }
     path
+}
+
+/// Sizes of files that the scan counted at another of their hard links.
+///
+/// The MFT scanner gives further names of a file the size 0. The size is needed to
+/// recognize the file, so it is taken from the counted name: that has the same creation
+/// and modified time. Where that is missing or ambiguous the size stays 0, and the
+/// comparison with the disk fails.
+struct LinkedSizes(HashMap<(u64, u64), Seen>);
+
+/// The sizes of the counted files with certain times.
+enum Seen {
+    Nothing,
+    Size(u64),
+    Several,
+}
+
+fn linked_sizes(tree: &Tree, ids: &[NodeId]) -> LinkedSizes {
+    let times = |id| (tree.created(id), tree.modified(id));
+    let mut sizes: HashMap<(u64, u64), Seen> = ids
+        .iter()
+        .filter(|&&id| is_further_name(tree, id))
+        .map(|&id| (times(id), Seen::Nothing))
+        .collect();
+    if sizes.is_empty() {
+        return LinkedSizes(sizes);
+    }
+    for id in (0..).map(NodeId).take(tree.len()) {
+        let is_counted = tree.kind(id) == NodeKind::File
+            && !tree.flags(id).contains(NodeFlags::LINK)
+            && !is_further_name(tree, id);
+        if is_counted && let Some(seen) = sizes.get_mut(&times(id)) {
+            let size = tree.own_logical(id);
+            *seen = match *seen {
+                Seen::Nothing => Seen::Size(size),
+                Seen::Size(known) if known == size => Seen::Size(size),
+                Seen::Size(_) | Seen::Several => Seen::Several,
+            };
+        }
+    }
+    LinkedSizes(sizes)
+}
+
+impl LinkedSizes {
+    /// The size of `id`, if it is a further name and its counted name was found.
+    fn size(&self, tree: &Tree, id: NodeId) -> Option<u64> {
+        let times = (tree.created(id), tree.modified(id));
+        match self.0.get(&times) {
+            Some(&Seen::Size(size)) if is_further_name(tree, id) => Some(size),
+            _ => None,
+        }
+    }
+}
+
+fn is_further_name(tree: &Tree, id: NodeId) -> bool {
+    tree.flags(id).contains(NodeFlags::HARD_LINK)
 }
 
 /// Everything below a folder as the scan saw it.
@@ -119,6 +178,12 @@ impl Contents {
                 }
             }
             next += 1;
+        }
+        let sizes = linked_sizes(tree, &ids);
+        for (item, &id) in items.iter_mut().zip(&ids) {
+            if let Some(size) = sizes.size(tree, id) {
+                item.size = size;
+            }
         }
         Some(Self { items, top })
     }
@@ -249,5 +314,49 @@ pub(crate) mod tests {
             .expect("x");
         assert_eq!(Target::from_tree(&tree, id).path_lossy(), r"D:\x");
         assert_eq!(Target::from_tree(&tree, drive).path_lossy(), r"D:\");
+    }
+
+    #[test]
+    fn a_name_that_looks_like_a_path_does_not_lead_elsewhere() {
+        let mut tree = Tree::new(&wide(r"C:\"));
+        let (dir, name) = (wide(r"D:\"), wide("x"));
+        let dir = tree
+            .add_child(tree.root(), &node(&dir, NodeKind::Dir, 0))
+            .expect("dir");
+        let id = tree
+            .add_child(dir, &node(&name, NodeKind::File, 1))
+            .expect("x");
+        assert_eq!(Target::from_tree(&tree, id).path_lossy(), r"C:\D:\x");
+    }
+
+    #[test]
+    fn finds_the_size_of_a_file_at_its_counted_name() {
+        let mut tree = Tree::new(&wide(r"C:\"));
+        let root = tree.root();
+        let mut add = |parent, name: &str, kind, flags, size, created| {
+            let name = wide(name);
+            let mut new = node(&name, kind, size);
+            new.flags = flags;
+            new.created = created;
+            tree.add_child(parent, &new).expect("add")
+        };
+        let (file, plain) = (NodeKind::File, NodeFlags::default());
+        let further = NodeFlags::HARD_LINK;
+        let dir = add(root, "dir", NodeKind::Dir, plain, 0, 1);
+        let known = add(dir, "a", file, further, 0, 10);
+        let ambiguous = add(dir, "b", file, further, 0, 20);
+        let alone = add(dir, "c", file, further, 0, 30);
+        add(root, "counted", file, plain, 7, 10);
+        // Another file with the same times and size says nothing else.
+        add(root, "same", file, plain, 7, 10);
+        for size in [8, 9, 8] {
+            add(root, &format!("other{size}"), file, plain, size, 20);
+        }
+        let size = |id| Target::from_tree(&tree, id).size;
+        assert_eq!((size(known), size(ambiguous), size(alone)), (7, 0, 0));
+        let target = Target::from_tree(&tree, dir);
+        let contents = target.contents.expect("contents");
+        let sizes: Vec<u64> = contents.items().iter().map(|item| item.size).collect();
+        assert_eq!(sizes, [7, 0, 0]);
     }
 }

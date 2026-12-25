@@ -7,7 +7,7 @@ use hawk_platform::recycle_bin::RecycledEntry;
 use hawk_platform::winrt::DeleteMode;
 
 use crate::check::{Checked, Stop};
-use crate::disk::{Disk, RealDisk, Removal};
+use crate::disk::{Disk, RealDisk, Records, Removal};
 use crate::path::{Key, MAX_LEN, WinPath};
 use crate::plan::{ConfirmedPlan, How, admit};
 use crate::protect::Protection;
@@ -129,7 +129,12 @@ fn delete(disk: &dyn Disk, items: &[Item<'_>], cancel: &AtomicBool, results: &mu
             continue;
         }
         let path = item.target.path.clone();
-        let outcome = match disk.remove(&item.path, item.target, DeleteMode::Permanent) {
+        let outcome = match disk.remove(
+            &item.path,
+            item.target,
+            DeleteMode::Permanent,
+            &Records::new(),
+        ) {
             Removal::Gone | Removal::Recycled(_) => Outcome::Deleted { path },
             Removal::Partial(error) => Outcome::Partial { path, error },
             Removal::Failed(error) => Outcome::Failed { path, error },
@@ -173,11 +178,14 @@ fn recycle(disk: &dyn Disk, items: Vec<Item<'_>>, cancel: &AtomicBool, results: 
             results.set(item.index, Outcome::NotAttempted { path, reason });
             continue;
         }
-        if let Err(stop) = prepare(&mut bin, &item, cancel) {
-            results.stop(item.index, item.target, stop);
-            continue;
-        }
-        let outcome = match disk.remove(&item.path, item.target, DeleteMode::Recycle) {
+        let before = match prepare(&mut bin, &item, cancel) {
+            Ok(before) => before,
+            Err(stop) => {
+                results.stop(item.index, item.target, stop);
+                continue;
+            }
+        };
+        let outcome = match disk.remove(&item.path, item.target, DeleteMode::Recycle, &before) {
             Removal::Recycled(entry) => {
                 let data_path = entry.data_path.clone();
                 recycled.push((item.index, path.clone(), entry));
@@ -202,16 +210,17 @@ fn recycle(disk: &dyn Disk, items: Vec<Item<'_>>, cancel: &AtomicBool, results: 
     }
 }
 
-/// The last checks before recycling an item.
-fn prepare(bin: &mut Bin<'_>, item: &Item<'_>, cancel: &AtomicBool) -> Result<(), Stop> {
+/// The last checks before recycling an item. Returns the records in the Recycle Bin.
+fn prepare(bin: &mut Bin<'_>, item: &Item<'_>, cancel: &AtomicBool) -> Result<Records, Stop> {
     if cancel.load(Ordering::Relaxed) {
         return Err(Stop::Cancelled);
     }
     let bin_len = bin.accepts(item)?;
-    // Testing may have taken a while, so the comparison comes last.
+    let before = bin.disk.records(item.path.drive)?;
+    // All this may have taken a while, so the comparison comes last.
     let checked = inspect(bin.disk, item, cancel)?;
     if fits(bin_len, &item.path, checked.deepest) {
-        Ok(())
+        Ok(before)
     } else {
         Err(Refusal::TooLongForBin.into())
     }
@@ -362,7 +371,18 @@ mod tests {
             }
         }
 
-        fn remove(&self, path: &WinPath, _target: &Target, mode: DeleteMode) -> Removal {
+        fn records(&self, drive: DriveLetter) -> Result<Records, Refusal> {
+            self.log(format!("records {drive}"));
+            Ok(Records::new())
+        }
+
+        fn remove(
+            &self,
+            path: &WinPath,
+            _target: &Target,
+            mode: DeleteMode,
+            _before: &Records,
+        ) -> Removal {
             let name = name(path);
             self.log(format!("{mode:?} {name}"));
             if name == self.failing {
@@ -440,8 +460,10 @@ mod tests {
                 "inspect b",
                 "probe small x",
                 "probe large x",
+                "records C:",
                 "inspect a",
                 "Recycle a",
+                "records C:",
                 "inspect b",
                 "Recycle b",
             ]

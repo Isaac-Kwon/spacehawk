@@ -37,6 +37,9 @@ pub(crate) enum Removal {
     Failed(String),
 }
 
+/// The `$I` files of a Recycle Bin.
+pub(crate) type Records = HashSet<PathBuf>;
+
 pub(crate) trait Disk {
     fn inspect(
         &self,
@@ -47,7 +50,17 @@ pub(crate) trait Disk {
     /// Recycles a test item of `size` bytes in `folder`. Returns the length of the path of
     /// the folder in the Recycle Bin that it went to.
     fn probe(&self, folder: &WinPath, is_dir: bool, size: u64) -> Result<usize, Refusal>;
-    fn remove(&self, path: &WinPath, target: &Target, mode: DeleteMode) -> Removal;
+    /// The records now in the Recycle Bin of `drive`. Without them the record of a deletion
+    /// could not be told from an older one.
+    fn records(&self, drive: DriveLetter) -> Result<Records, Refusal>;
+    /// Deletes an item at once. For the Recycle Bin, `before` are the records from before.
+    fn remove(
+        &self,
+        path: &WinPath,
+        target: &Target,
+        mode: DeleteMode,
+        before: &Records,
+    ) -> Removal;
     fn still_recycled(&self, entry: &RecycledEntry) -> bool;
 }
 
@@ -67,17 +80,19 @@ impl Disk for RealDisk {
         probe::probe(folder, is_dir, size)
     }
 
-    fn remove(&self, path: &WinPath, target: &Target, mode: DeleteMode) -> Removal {
+    fn records(&self, drive: DriveLetter) -> Result<Records, Refusal> {
+        recycle_bin::index_files(drive).map_err(|error| Refusal::ProbeFailed(error.to_string()))
+    }
+
+    fn remove(
+        &self,
+        path: &WinPath,
+        target: &Target,
+        mode: DeleteMode,
+        before: &Records,
+    ) -> Removal {
         let plain = path.plain();
         let verbatim = path.verbatim();
-        // Without this list a record could not be told from an older one.
-        let before = match mode {
-            DeleteMode::Recycle => match recycle_bin::index_files(path.drive) {
-                Ok(files) => files,
-                Err(error) => return Removal::Failed(error.to_string()),
-            },
-            DeleteMode::Permanent => HashSet::new(),
-        };
         let result = winrt::delete_item(&plain, target.is_dir, mode);
         if !vanished(&verbatim, result.is_ok()) {
             let error = match result {
@@ -94,7 +109,7 @@ impl Disk for RealDisk {
         if mode == DeleteMode::Permanent {
             return Removal::Gone;
         }
-        match find_new(path.drive, &before, &plain) {
+        match find_new(path.drive, before, &plain) {
             Ok(Some(entry)) if is_same_item(&entry, target) => Removal::Recycled(entry),
             _ => Removal::Gone,
         }
@@ -105,12 +120,15 @@ impl Disk for RealDisk {
     }
 }
 
-/// Whether nothing is at `path` any more. After a reported success a deletion may still be
+/// Whether nothing is at `path` any more, while its folder is still there: a drive that was
+/// unplugged has deleted nothing. After a reported success a deletion may still be
 /// completing, so this waits for a while.
 pub(crate) fn vanished(path: &Path, wait: bool) -> bool {
     let started = Instant::now();
     loop {
-        if stat(path).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        if stat(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+            && path.parent().is_some_and(|folder| stat(folder).is_ok())
+        {
             return true;
         }
         if !wait || started.elapsed() >= SETTLE {
@@ -143,4 +161,24 @@ fn is_same_item(entry: &RecycledEntry, target: &Target) -> bool {
             && info.created == target.created
             && (info.is_dir || (info.size == target.size && info.modified == target.modified))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::check::tests::TempDir;
+
+    #[test]
+    fn an_item_has_vanished_only_if_its_folder_is_there() {
+        let temp = TempDir::new();
+        let path = temp.0.join("a");
+        fs::write(&path, b"a").expect("write");
+        assert!(!vanished(&path, false));
+        fs::remove_file(&path).expect("remove");
+        assert!(vanished(&path, false));
+        // As after the drive was unplugged.
+        assert!(!vanished(&temp.0.join("gone").join("a"), false));
+    }
 }

@@ -10,7 +10,7 @@ use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::input::ScanTarget;
 use crate::app::settings::Theme;
 use crate::app::state::{Action, AppState, Dialog};
-use crate::app::view::{outcome_texts, refusal_text, with_detail};
+use crate::app::view::{outcome_texts, refusal_text, results_text, with_detail};
 
 const LIST_HEIGHT: f64 = 260.0;
 /// A drive can have very many skipped folders, more than a dialog can show in good time.
@@ -21,8 +21,10 @@ const MAX_LISTED: usize = 2000;
 pub(crate) enum DialogKind {
     ChooseTarget,
     AdminNotice,
-    ConfirmRecycle,
-    ConfirmPermanent,
+    /// With the number of the request.
+    ConfirmRecycle(u64),
+    /// With the number of the request.
+    ConfirmPermanent(u64),
     DeleteResults,
     Export,
     SkippedFolders,
@@ -34,8 +36,8 @@ impl DialogKind {
         match dialog {
             Dialog::ChooseTarget => Self::ChooseTarget,
             Dialog::AdminNotice { .. } => Self::AdminNotice,
-            Dialog::ConfirmRecycle(_) => Self::ConfirmRecycle,
-            Dialog::ConfirmPermanent(_) => Self::ConfirmPermanent,
+            Dialog::ConfirmRecycle(request) => Self::ConfirmRecycle(request.number),
+            Dialog::ConfirmPermanent(request) => Self::ConfirmPermanent(request.number),
             Dialog::DeleteResults(_) => Self::DeleteResults,
             Dialog::Export { .. } => Self::Export,
             Dialog::SkippedFolders => Self::SkippedFolders,
@@ -83,7 +85,7 @@ pub(crate) fn dialog(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> 
         Dialog::ConfirmPermanent(request) => confirm_permanent(lang, &request.plan),
         Dialog::DeleteResults(outcomes) => {
             let lines = outcomes.iter().map(|outcome| outcome_texts(lang, outcome));
-            let content = vec![text(t(lang, Text::DeleteSomeFailed)).into(), list(lines)];
+            let content = vec![text(t(lang, results_text(outcomes))).into(), list(lines)];
             Face::new(Text::DeleteResultTitle, Text::Close, content)
         }
         Dialog::Export { error, .. } => {

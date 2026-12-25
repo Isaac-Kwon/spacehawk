@@ -15,13 +15,23 @@ use std::time::{Duration, Instant};
 use windows_reactor::*;
 
 use super::keys::ListKey;
+use crate::app::columns::{Layout, NameRoom, Room, SPACING, end_of_path, layout};
 
 pub(crate) const ROW_HEIGHT: f64 = 28.0;
 const INDENT: f64 = 16.0;
 /// Deep folders stop moving to the right, so that the name stays visible.
 const MAX_INDENT_LEVELS: u32 = 24;
-const MIN_NAME_WIDTH: f64 = 120.0;
-const BAR_WIDTH: f64 = 44.0;
+const EXPANDER_WIDTH: f64 = 18.0;
+const SWATCH_WIDTH: f64 = 18.0;
+/// Room for a share as text, beside its bar.
+const PERCENT_WIDTH: f64 = 48.0;
+/// Average width of a character of a name and of a cell.
+const NAME_CHARACTER: f64 = 7.4;
+const CELL_CHARACTER: f64 = 6.4;
+/// Assumed until the list has been laid out for the first time.
+const FIRST_WIDTH: f64 = 600.0;
+/// Smaller changes of the width of the list are ignored.
+const WIDTH_STEP: f64 = 4.0;
 /// A change of this many rows or more is reported to WinUI as a new list, not row by row.
 const MAX_GRANULAR_CHANGE: usize = 500;
 /// The scroll range grows only after the layout of new rows, so one request may fall short.
@@ -49,8 +59,10 @@ pub(crate) enum ListEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Column {
     pub title: String,
-    /// `None` takes the remaining space.
-    pub width: Option<f64>,
+    /// `None` for the names, which take the remaining space.
+    pub room: Option<Room>,
+    /// Text such as a path starts at the left; numbers end at the right.
+    pub is_text: bool,
     pub sortable: bool,
     /// The list is sorted by this column; `Some(true)` means largest first.
     pub descending: Option<bool>,
@@ -60,18 +72,34 @@ pub(crate) struct Column {
 
 pub(crate) enum CellContent {
     Text(String),
+    /// A path, of which the end matters most.
+    Path(String),
     /// A share from 0 to 1, shown as a bar and as text.
     Share(f64, String),
 }
 
+impl CellContent {
+    fn text(&self) -> &str {
+        match self {
+            Self::Text(text) | Self::Path(text) | Self::Share(_, text) => text,
+        }
+    }
+}
+
 /// One row, built only while it is visible.
 pub(crate) struct RowContent {
+    /// Whether rows of this list can have an expander, so that all leave room for one.
+    pub in_tree: bool,
     pub depth: u32,
     /// `None` for a row that cannot be expanded.
     pub expanded: Option<bool>,
     pub swatch: Option<Color>,
     pub text: String,
-    /// Shown after the name, for example "online only".
+    /// The name is a path: if it is too long, its end is shown.
+    pub is_path: bool,
+    /// More about the name, for the tooltip: the names in the list are often cut off.
+    pub details: Option<String>,
+    /// Shown after the name, for example the sign of an online-only file.
     pub note: Option<String>,
     pub cells: Vec<CellContent>,
     /// The whole row as one sentence for screen readers.
@@ -89,7 +117,9 @@ pub(crate) trait Rows {
 pub(crate) struct ListInput {
     pub name: String,
     pub empty_text: String,
+    /// The names first, then the other columns in the order of [`RowContent::cells`].
     pub columns: Rc<Vec<Column>>,
+    pub name_room: NameRoom,
     pub rows: Rc<dyn Rows>,
     /// Must change whenever anything that `rows` answers changes.
     pub revision: u64,
@@ -112,12 +142,18 @@ impl PartialEq for ListInput {
             && self.name == other.name
             && self.empty_text == other.empty_text
             && self.columns == other.columns
+            && self.name_room == other.name_room
             && self.menu == other.menu
             && self.on_event == other.on_event
     }
 }
 
 impl ListInput {
+    fn layout(&self, width: f64) -> Rc<Layout> {
+        let rooms: Vec<Room> = self.columns.iter().filter_map(|c| c.room).collect();
+        Rc::new(layout(width, self.name_room, &rooms))
+    }
+
     fn selected_key(&self) -> Option<u32> {
         self.selected
             .filter(|index| *index < self.rows.count())
@@ -128,9 +164,13 @@ impl ListInput {
 pub(crate) enum Message {
     Reveal,
     Focus(bool),
+    /// The list has a new width.
+    Width(f64),
 }
 
 pub(crate) struct RowList {
+    width: f64,
+    layout: Rc<Layout>,
     source: VirtualSource,
     key_revision: u64,
     /// Part of every key. A new value makes all keys new, which WinUI sees as a new list.
@@ -150,6 +190,16 @@ pub(crate) struct RowList {
 }
 
 impl RowList {
+    fn rebuild(&mut self, input: &ListInput) {
+        self.source = build_source(
+            input,
+            &self.layout,
+            self.key_revision,
+            self.generation,
+            &self.last_toggle,
+        );
+    }
+
     fn try_reveal(&self, input: &ListInput, context: &ComponentContext<Self>) {
         let attempts = self.reveal.get();
         if attempts == 0 {
@@ -202,8 +252,11 @@ impl RowList {
 
     fn header(&self, input: &ListInput) -> View {
         let mut cells: Vec<View> = Vec::with_capacity(input.columns.len());
-        for (index, column) in input.columns.iter().enumerate() {
-            let position = i32::try_from(index).unwrap_or(0);
+        let shown = self.layout.shown.iter().map(|&(position, _)| position + 1);
+        for (position, index) in (0..).zip(std::iter::once(0).chain(shown)) {
+            let Some(column) = input.columns.get(index) else {
+                continue;
+            };
             let arrow = match column.descending {
                 Some(true) => " \u{25BE}",
                 Some(false) => " \u{25B4}",
@@ -217,11 +270,15 @@ impl RowList {
             let mut button = Button::new()
                 .grid_column(position)
                 .style(ButtonStyle::Subtle)
-                .padding(Thickness::xy(4.0, 2.0))
+                .padding(if column.is_text {
+                    Thickness::new(3.0, 2.0, 0.0, 2.0)
+                } else {
+                    Thickness::new(0.0, 2.0, 0.0, 2.0)
+                })
                 .min_width(0.0)
                 .min_height(0.0)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
-                .horizontal_content_alignment(if index == 0 {
+                .horizontal_content_alignment(if column.is_text {
                     HorizontalAlignment::Left
                 } else {
                     HorizontalAlignment::Right
@@ -236,8 +293,8 @@ impl RowList {
             cells.push(button.into());
         }
         Grid::new()
-            .columns(grid_columns(&input.columns))
-            .column_spacing(4.0)
+            .columns(grid_columns(&self.layout))
+            .column_spacing(SPACING)
             .margin(Thickness::xy(6.0, 0.0))
             .children(cells)
             .into()
@@ -257,16 +314,26 @@ impl Component for RowList {
             let metrics = Rc::clone(&metrics);
             let reveal = Rc::clone(&reveal);
             let sender = context.sender();
-            // Runs on every scroll step, so it renders only while a reveal is pending.
+            let width = Cell::new(FIRST_WIDTH);
+            // Runs on every scroll step, so it renders only while a reveal is pending or
+            // when the width has changed.
             scroller.observe_view(move |view| {
                 metrics.set(view);
+                let new = view.viewport_width;
+                if new > 0.0 && (new - width.get()).abs() >= WIDTH_STEP {
+                    width.set(new);
+                    _ = sender.send(Message::Width(new));
+                }
                 if reveal.get() > 0 {
                     _ = sender.send(Message::Reveal);
                 }
             })
         };
+        let layout = input.layout(FIRST_WIDTH);
         Self {
-            source: build_source(input, 0, 0, &last_toggle),
+            source: build_source(input, &layout, 0, 0, &last_toggle),
+            width: FIRST_WIDTH,
+            layout,
             key_revision: 0,
             generation: 0,
             rows_seen: (input.revision, input.epoch, input.rows.count()),
@@ -292,7 +359,8 @@ impl Component for RowList {
             }
             self.rows_seen = (input.revision, input.epoch, new_count);
         }
-        self.source = build_source(input, self.key_revision, self.generation, &self.last_toggle);
+        self.layout = input.layout(self.width);
+        self.rebuild(input);
         let selected_key = input.selected_key();
         let is_new = selected_key != self.selected_key;
         if is_new || input.reveal != self.reveal_seen {
@@ -310,6 +378,15 @@ impl Component for RowList {
         match message {
             Message::Reveal => self.try_reveal(context.input(), context),
             Message::Focus(focused) => self.focused = focused,
+            Message::Width(width) => {
+                self.width = width;
+                let input = context.input();
+                let layout = input.layout(width);
+                if layout != self.layout {
+                    self.layout = layout;
+                    self.rebuild(input);
+                }
+            }
         }
     }
 
@@ -364,18 +441,16 @@ impl Component for RowList {
     }
 }
 
-fn grid_columns(columns: &[Column]) -> Vec<GridLength> {
-    columns
-        .iter()
-        .map(|column| {
-            let rest = GridLength::STAR.min(MIN_NAME_WIDTH);
-            column.width.map_or(rest, GridLength::Pixel)
-        })
+fn grid_columns(layout: &Layout) -> Vec<GridLength> {
+    let others = layout.shown.iter().map(|&(_, width)| width);
+    std::iter::once(GridLength::STAR)
+        .chain(others.map(GridLength::Pixel))
         .collect()
 }
 
 fn build_source(
     input: &ListInput,
+    layout: &Rc<Layout>,
     key_revision: u64,
     generation: u64,
     last_toggle: &Rc<Cell<Option<Instant>>>,
@@ -383,6 +458,7 @@ fn build_source(
     let keys = Rc::clone(&input.rows);
     let rows = Rc::clone(&input.rows);
     let columns = Rc::clone(&input.columns);
+    let layout = Rc::clone(layout);
     let selected = input.selected;
     let on_event = input.on_event.clone();
     let last_toggle = Rc::clone(last_toggle);
@@ -393,6 +469,7 @@ fn build_source(
         move |index: usize| {
             row(
                 &columns,
+                &layout,
                 rows.content(index),
                 index,
                 selected == Some(index),
@@ -405,6 +482,7 @@ fn build_source(
 
 fn row(
     columns: &[Column],
+    layout: &Layout,
     content: RowContent,
     index: usize,
     selected: bool,
@@ -412,20 +490,38 @@ fn row(
     last_toggle: &Rc<Cell<Option<Instant>>>,
 ) -> View {
     ROWS_BUILT.fetch_add(1, Ordering::Relaxed);
-    let mut cells: Vec<View> = Vec::with_capacity(content.cells.len() + 1);
-    cells.push(name_cell(&content, index, on_event, last_toggle));
-    for (position, cell) in (1..).zip(content.cells) {
-        cells.push(match cell {
-            CellContent::Text(text) => TextBlock::new()
+    let mut cells: Vec<View> = Vec::with_capacity(layout.shown.len() + 1);
+    let tooltip = tooltip(columns, layout, &content);
+    cells.push(name_cell(
+        &content,
+        layout.name,
+        &tooltip,
+        index,
+        on_event,
+        last_toggle,
+    ));
+    for (position, &(cell, width)) in (1..).zip(&layout.shown) {
+        let Some(cell) = content.cells.get(cell) else {
+            continue;
+        };
+        let text = |text: &str, alignment| {
+            TextBlock::new()
                 .grid_column(position)
                 .text(text)
                 .font_size(12.0)
                 .vertical_alignment(VerticalAlignment::Center)
-                .text_alignment(TextAlignment::Right)
+                .text_alignment(alignment)
                 .text_trimming(TextTrimming::CharacterEllipsis)
-                .into(),
+        };
+        cells.push(match cell {
+            CellContent::Text(value) => text(value, TextAlignment::Right).into(),
+            CellContent::Path(path) => {
+                let path = end_of_path(path, (width / CELL_CHARACTER) as usize);
+                let place = Thickness::new(4.0, 0.0, 0.0, 0.0);
+                text(&path, TextAlignment::Left).margin(place).into()
+            }
             CellContent::Share(share, text) => {
-                share_cell(share, &text).grid_column(position).into()
+                share_cell(*share, text, width).grid_column(position).into()
             }
         });
     }
@@ -461,15 +557,29 @@ fn row(
         })
         .content(
             Grid::new()
-                .columns(grid_columns(columns))
-                .column_spacing(4.0)
+                .columns(grid_columns(layout))
+                .column_spacing(SPACING)
                 .children(cells),
         )
         .into()
 }
 
+/// The whole name, what is special about it, and the columns that did not fit.
+fn tooltip(columns: &[Column], layout: &Layout, content: &RowContent) -> String {
+    let mut text = content.details.as_ref().unwrap_or(&content.text).clone();
+    for (position, (column, cell)) in columns.iter().skip(1).zip(&content.cells).enumerate() {
+        let is_shown = layout.shown.iter().any(|&(shown, _)| shown == position);
+        if !is_shown && !cell.text().is_empty() {
+            text.push_str(&format!("\n{}: {}", column.title, cell.text()));
+        }
+    }
+    text
+}
+
 fn name_cell(
     content: &RowContent,
+    width: f64,
+    tooltip: &str,
     index: usize,
     on_event: &Callback<ListEvent>,
     last_toggle: &Rc<Cell<Option<Instant>>>,
@@ -481,7 +591,7 @@ fn name_cell(
         None => "",
     };
     let mut expander = Border::new()
-        .width(18.0)
+        .width(if content.in_tree { EXPANDER_WIDTH } else { 0.0 })
         .height(ROW_HEIGHT)
         .background(Color::transparent())
         .content(
@@ -516,6 +626,13 @@ fn name_cell(
             .into(),
         None => Border::new().grid_column(1).width(0.0).into(),
     };
+    let name = if content.is_path {
+        let swatch = content.swatch.map_or(0.0, |_| SWATCH_WIDTH);
+        let room = (width - indent - swatch).max(0.0);
+        end_of_path(&content.text, (room / NAME_CHARACTER) as usize)
+    } else {
+        content.text.clone()
+    };
     let note = TextBlock::new()
         .grid_column(3)
         .text(content.note.as_deref().unwrap_or_default())
@@ -538,26 +655,28 @@ fn name_cell(
             // Borders have no automation peer, so the row speaks through its name.
             TextBlock::new()
                 .grid_column(2)
-                .text(&content.text)
+                .text(name)
                 .automation_name(&content.description)
                 .vertical_alignment(VerticalAlignment::Center)
-                .text_trimming(TextTrimming::CharacterEllipsis),
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .tooltip(tooltip),
             note,
         ))
         .into()
 }
 
-fn share_cell(share: f64, text: &str) -> Grid {
+fn share_cell(share: f64, text: &str, width: f64) -> Grid {
     let share = if share.is_finite() {
         share.clamp(0.0, 1.0)
     } else {
         0.0
     };
+    let bar = (width - PERCENT_WIDTH).max(0.0);
     Grid::new()
-        .columns([GridLength::Pixel(BAR_WIDTH), GridLength::STAR])
+        .columns([GridLength::Pixel(bar), GridLength::STAR])
         .children((
             Border::new()
-                .width(BAR_WIDTH)
+                .width(bar)
                 .height(8.0)
                 .corner_radius(2.0)
                 .vertical_alignment(VerticalAlignment::Center)
@@ -565,7 +684,7 @@ fn share_cell(share: f64, text: &str) -> Grid {
                 .content(
                     Border::new()
                         .horizontal_alignment(HorizontalAlignment::Left)
-                        .width(BAR_WIDTH * share)
+                        .width(bar * share)
                         .corner_radius(2.0)
                         .background(ThemeBrush::Accent),
                 ),

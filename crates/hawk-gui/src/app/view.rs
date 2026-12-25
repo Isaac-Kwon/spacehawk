@@ -171,6 +171,59 @@ pub(crate) fn marks_text(lang: Lang, flags: NodeFlags) -> Option<String> {
     (!words.is_empty()).then(|| words.join(", "))
 }
 
+/// The marks of an entry as signs, for the narrow space after its name; the words are in
+/// the tooltip and in the description for screen readers.
+pub(crate) fn marks_signs(flags: NodeFlags) -> Option<String> {
+    let signs: String = i18n::marks(flags)
+        .into_iter()
+        .map(|mark| match mark {
+            Text::MarkUnreadable => '\u{26A0}',
+            Text::MarkLink => '\u{2197}',
+            Text::MarkOnlineOnly => '\u{2601}',
+            Text::MarkSparse => '\u{25CC}',
+            // Compressed; there is no other mark.
+            _ => '\u{25BC}',
+        })
+        .collect();
+    (!signs.is_empty()).then_some(signs)
+}
+
+/// The facts about the selected entry for the bottom bar, also those whose columns did not
+/// fit in the lists.
+pub(crate) fn selection_text(state: &AppState) -> Option<String> {
+    let lang = state.lang;
+    let tree = state.tree.as_ref()?;
+    let id = state.selected?;
+    let estimated = tree.flags(id).contains(NodeFlags::ESTIMATED)
+        || matches!(
+            state.accuracy(),
+            Some(Accuracy::Estimated | Accuracy::Mixed)
+        );
+    let mut allocated = i18n::size(tree.total_allocated(id));
+    if estimated {
+        allocated = format!(
+            "{allocated} ({})",
+            t(lang, Text::EstimatedValue).to_lowercase()
+        );
+    }
+    let mut facts = vec![
+        (Text::ColumnAllocated, allocated),
+        (Text::ColumnLogical, i18n::size(tree.total_logical(id))),
+    ];
+    if tree.kind(id) == NodeKind::Dir {
+        facts.push((Text::ColumnFiles, i18n::count(tree.file_count(id))));
+    }
+    let modified = i18n::date(tree.modified(id));
+    if !modified.is_empty() {
+        facts.push((Text::ColumnModified, modified));
+    }
+    let facts: Vec<String> = facts
+        .into_iter()
+        .map(|(name, value)| format!("{}: {value}", t(lang, name)))
+        .collect();
+    Some(facts.join(" · "))
+}
+
 /// The line about the scan: what is running, or how the results came about.
 pub(crate) fn status_text(state: &AppState) -> String {
     let lang = state.lang;
@@ -402,6 +455,16 @@ pub(crate) fn refusal_text(lang: Lang, refusal: &Refusal) -> String {
     with_detail(t(lang, text), detail)
 }
 
+/// What the results of a deletion come down to. A possible loss counts more than anything.
+pub(crate) fn results_text(outcomes: &[Outcome]) -> Text {
+    let lost = |outcome: &Outcome| matches!(outcome, Outcome::RecycledUnverified { .. });
+    if outcomes.iter().any(lost) {
+        Text::DeleteSomeLost
+    } else {
+        Text::DeleteSomeFailed
+    }
+}
+
 /// The path of an item and what happened to it.
 pub(crate) fn outcome_texts(lang: Lang, outcome: &Outcome) -> (String, String) {
     let text = match outcome {
@@ -438,6 +501,21 @@ pub(crate) fn sorted_column(sort: Sort) -> Column {
 mod tests {
     use super::super::test_support::{find, sample};
     use super::*;
+
+    #[test]
+    fn a_lost_item_is_not_called_undeleted() {
+        let path = vec![u16::from(b'x')];
+        let failed = Outcome::Failed {
+            path: path.clone(),
+            error: String::new(),
+        };
+        let lost = Outcome::RecycledUnverified { path };
+        assert_eq!(
+            results_text(std::slice::from_ref(&failed)),
+            Text::DeleteSomeFailed
+        );
+        assert_eq!(results_text(&[failed, lost]), Text::DeleteSomeLost);
+    }
 
     #[test]
     fn describes_entries() {
@@ -514,6 +592,23 @@ mod tests {
                 "-1.0 GiB"
             ]
         );
+    }
+
+    #[test]
+    fn every_mark_has_a_sign_of_its_own() {
+        assert_eq!(marks_signs(NodeFlags::ESTIMATED), None);
+        let all = [
+            NodeFlags::UNREADABLE,
+            NodeFlags::LINK,
+            NodeFlags::ONLINE_ONLY,
+            NodeFlags::SPARSE,
+            NodeFlags::COMPRESSED,
+        ];
+        let signs: Vec<_> = all.into_iter().filter_map(marks_signs).collect();
+        let distinct: std::collections::HashSet<_> = signs.iter().collect();
+        assert_eq!((signs.len(), distinct.len()), (5, 5));
+        let both = marks_signs(NodeFlags::ONLINE_ONLY.union(NodeFlags::SPARSE));
+        assert_eq!(both.as_deref(), Some("\u{2601}\u{25CC}"));
     }
 
     #[test]

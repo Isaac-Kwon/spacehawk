@@ -11,7 +11,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use hawk_model::format::human_bytes;
 use hawk_model::{NodeId, NodeKind, Tree};
 use hawk_treemap::{MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
 use windows_canvas::{
@@ -19,12 +18,13 @@ use windows_canvas::{
 };
 use windows_reactor::{
     Border, Button, Callback, Component, ComponentContext, ComponentTask, Grid, GridLength,
-    LocalSender, Orientation, PointerCallback, PointerEventInfo, RoutedCallback, StackPanel,
-    TextBlock, VerticalAlignment, View, ViewContext,
+    LocalSender, PointerCallback, PointerEventInfo, RoutedCallback, TextBlock, TextTrimming,
+    VerticalAlignment, View, ViewContext,
 };
 use windows_text::{TextFormat, TextLayout};
 
-use crate::app::i18n::Lang;
+use crate::app::i18n::{self, Lang, Text, fill, t};
+use crate::app::view::extension_name;
 
 /// What the user did in the treemap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub(crate) enum TreemapEvent {
     /// The node under the pointer changed.
     Hover(Option<NodeId>),
     ZoomOut,
+    /// No extension is to be highlighted any more.
+    ClearHighlight,
     /// A right click; comes before the context menu opens.
     Menu(NodeId),
 }
@@ -68,54 +70,6 @@ impl PartialEq for TreemapInput {
             && self.unexplained == other.unexplained
             && self.dark == other.dark
             && self.on_event == other.on_event
-    }
-}
-
-struct Labels {
-    name: &'static str,
-    zoom_in: &'static str,
-    zoom_out: &'static str,
-    allocated: &'static str,
-    logical: &'static str,
-    estimated: &'static str,
-    files: &'static str,
-    small_items: &'static str,
-    folder_itself: &'static str,
-    free: &'static str,
-    unexplained: &'static str,
-    failed: &'static str,
-}
-
-fn labels(lang: Lang) -> &'static Labels {
-    match lang {
-        Lang::Ko => &Labels {
-            name: "트리맵",
-            zoom_in: "확대",
-            zoom_out: "축소",
-            allocated: "할당 크기",
-            logical: "논리 크기",
-            estimated: "추정",
-            files: "파일 수",
-            small_items: "작은 항목 수",
-            folder_itself: "폴더 자체가 쓰는 공간",
-            free: "여유 공간",
-            unexplained: "설명되지 않은 공간",
-            failed: "트리맵을 그릴 수 없습니다",
-        },
-        Lang::En => &Labels {
-            name: "Treemap",
-            zoom_in: "Zoom in",
-            zoom_out: "Zoom out",
-            allocated: "Allocated",
-            logical: "Logical size",
-            estimated: "estimated",
-            files: "Files",
-            small_items: "Small items",
-            folder_itself: "Used by the folder itself",
-            free: "Free space",
-            unexplained: "Unexplained space",
-            failed: "The treemap cannot be drawn",
-        },
     }
 }
 
@@ -338,7 +292,7 @@ impl Shared {
                 cell,
                 x: info.x as f32,
                 y: info.y as f32,
-                text: describe(&picture.tree, &picture.map, cell, labels(self.lang)),
+                text: describe(self.lang, &picture.tree, &picture.map, cell),
             })
         });
         self.hover = hover;
@@ -405,12 +359,11 @@ impl Shared {
         (sx, sy): (f32, f32),
         ink: &Ink,
     ) {
-        let labels = labels(self.lang);
         // These tiles are among the at most three children of the root.
         for item in picture.map.items().iter().skip(1).take(3) {
             let name = match item.id {
-                Tile::Free => labels.free,
-                Tile::Unexplained => labels.unexplained,
+                Tile::Free => Text::FreeSpace,
+                Tile::Unexplained => Text::Unexplained,
                 _ => continue,
             };
             let cell = scaled(item.rect, sx, sy);
@@ -423,7 +376,7 @@ impl Shared {
             if place.width() < 48.0 || place.height() < 18.0 {
                 continue;
             }
-            let text = format!("{name}\n{}", human_bytes(item.size));
+            let text = format!("{}\n{}", t(self.lang, name), i18n::size(item.size));
             frame.with_clip(&place, || {
                 frame.draw_text(&text, &ink.font, &place, &ink.text);
             });
@@ -500,40 +453,51 @@ fn tooltip(frame: &DrawContext<'_>, hover: &Hover, ink: &Ink) {
 }
 
 /// The tooltip of a cell.
-fn describe(tree: &Tree, map: &Treemap, cell: usize, labels: &Labels) -> String {
+fn describe(lang: Lang, tree: &Tree, map: &Treemap, cell: usize) -> String {
     let Some(item) = map.items().get(cell) else {
         return String::new();
     };
-    let shown = human_bytes(item.size);
+    let shown = i18n::size(item.size);
     let Some(node) = map.node_of(cell) else {
         let name = if item.id == Tile::Free {
-            labels.free
+            Text::FreeSpace
         } else {
-            labels.unexplained
+            Text::Unexplained
         };
-        return format!("{name}\n{shown}");
+        return format!("{}\n{shown}", t(lang, name));
     };
     let mut lines = vec![
         tree.name_lossy(node),
         shortened(&tree.path_lossy(node, '\\')),
     ];
-    let allocated = format!("{}: {shown}", labels.allocated);
+    let allocated = format!("{}: {shown}", t(lang, Text::ColumnAllocated));
     if item.merged > 0 {
-        lines.push(format!("{}: {}", labels.small_items, item.merged));
+        lines.push(format!(
+            "{}: {}",
+            t(lang, Text::TreemapSmallItems),
+            item.merged
+        ));
         lines.push(allocated);
     } else if matches!(item.id, Tile::Own(_)) {
-        lines.push(format!("{}: {shown}", labels.folder_itself));
+        lines.push(format!("{}: {shown}", t(lang, Text::TreemapFolderItself)));
     } else {
         let estimated = tree.flags(node).contains(hawk_model::NodeFlags::ESTIMATED);
         lines.push(if estimated {
-            format!("{allocated} ({})", labels.estimated)
+            format!(
+                "{allocated} ({})",
+                t(lang, Text::EstimatedValue).to_lowercase()
+            )
         } else {
             allocated
         });
-        let logical = human_bytes(tree.total_logical(node));
-        lines.push(format!("{}: {logical}", labels.logical));
+        let logical = i18n::size(tree.total_logical(node));
+        lines.push(format!("{}: {logical}", t(lang, Text::ColumnLogical)));
         if tree.kind(node) == NodeKind::Dir {
-            lines.push(format!("{}: {}", labels.files, tree.file_count(node)));
+            lines.push(format!(
+                "{}: {}",
+                t(lang, Text::ColumnFiles),
+                i18n::count(tree.file_count(node))
+            ));
         }
     }
     lines.join("\n")
@@ -663,32 +627,54 @@ impl Component for TreemapView {
     }
 
     fn view(&self, input: &TreemapInput, context: &mut ViewContext<Self>) -> View {
-        let labels = labels(input.lang);
+        let lang = input.lang;
         let zoom_out = Button::new()
-            .content(labels.zoom_out)
+            .content(t(lang, Text::ZoomOut))
             .is_enabled(input.zoom != input.tree.root())
             .on_click(context.callback(|()| TreemapMessage::ZoomOut));
         let zoom_in = Button::new()
-            .content(labels.zoom_in)
+            .content(t(lang, Text::ZoomIn))
             .is_enabled(zoom_target(input).is_some())
             .on_click(context.callback(|()| TreemapMessage::ZoomIn));
         let caption = self.failure.as_ref().map_or_else(
             || shortened(&input.tree.path_lossy(input.zoom, '\\')),
-            |reason| format!("{}: {reason}", labels.failed),
+            |reason| format!("{} {reason}", t(lang, Text::TreemapFailed)),
         );
-        let bar = StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(8.0)
+        // Says in words what the dimmed map means, and offers the way back.
+        let highlight: View = match &input.highlight {
+            Some(extension) => {
+                let name = extension_name(lang, extension);
+                Button::new()
+                    .grid_column(3)
+                    .content(fill(lang, Text::ClearHighlightOf, &[&name]))
+                    .on_click(
+                        context.callback(|()| TreemapMessage::Event(TreemapEvent::ClearHighlight)),
+                    )
+                    .into()
+            }
+            None => Border::new().grid_column(3).into(),
+        };
+        let bar = Grid::new()
+            .columns([
+                GridLength::Auto,
+                GridLength::Auto,
+                GridLength::STAR,
+                GridLength::Auto,
+            ])
+            .column_spacing(8.0)
             .margin(4.0)
             .children((
                 zoom_out,
-                zoom_in,
+                zoom_in.grid_column(1),
                 TextBlock::new()
+                    .grid_column(2)
                     .text(caption)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
                     .vertical_alignment(VerticalAlignment::Center),
+                highlight,
             ));
         Grid::new()
-            .automation_name(labels.name)
+            .automation_name(t(lang, Text::Treemap))
             .rows([GridLength::Auto, GridLength::STAR])
             .children((bar, Border::new().grid_row(1).content(self.map.clone())))
             .into()

@@ -4,9 +4,9 @@ use hawk_actions::How;
 use windows_reactor::*;
 
 use super::root::{Message, Root, Ui};
-use crate::app::i18n::{self, Text, t};
+use crate::app::i18n::{Text, t};
 use crate::app::state::{Action, AppState, ExportFormat, FilterField, ScanPhase, SimpleDialog};
-use crate::app::view::{notice_text, status_text, usage_summary};
+use crate::app::view::{notice_text, selection_text, status_text, usage_summary};
 
 /// What the items of all menus do. The keys of the items are the names below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,16 +311,12 @@ pub(crate) fn notice(state: &AppState, context: &ViewContext<Root>) -> InfoBar {
 
 pub(crate) fn status_bar(state: &AppState, context: &ViewContext<Root>) -> View {
     let lang = state.lang;
-    let selected = state.tree.as_ref().zip(state.selected);
     let mut status = status_text(state);
     if state.is_partial() && matches!(state.scan, ScanPhase::Running { .. }) {
-        status = format!("{status} {}", t(lang, Text::PartialResults));
+        status = format!("{status} · {}", t(lang, Text::PartialResults));
     }
     let path = state.selected_path().unwrap_or_default();
-    let allocated = selected.map_or_else(String::new, |(tree, id)| {
-        let size = i18n::size(tree.total_allocated(id));
-        format!("{}: {size}", t(lang, Text::ColumnAllocated))
-    });
+    let facts = selection_text(state).unwrap_or_default();
     let mut usage: Vec<String> = Vec::new();
     for part in &state.parts {
         if let Some(summary) = usage_summary(lang, part) {
@@ -399,7 +395,7 @@ pub(crate) fn status_bar(state: &AppState, context: &ViewContext<Root>) -> View 
         .column_spacing(12.0)
         .children((
             line(&path).is_text_selection_enabled(true),
-            line(&allocated).grid_column(1),
+            line(&facts).grid_column(1),
         ));
     let second = Grid::new()
         .grid_row(1)
@@ -408,7 +404,12 @@ pub(crate) fn status_bar(state: &AppState, context: &ViewContext<Root>) -> View 
             GridLength::Auto,
             GridLength::Auto,
             GridLength::Auto,
-            GridLength::STAR,
+            // While there is nothing to say, the status needs the space.
+            if usage.is_empty() {
+                GridLength::Auto
+            } else {
+                GridLength::STAR
+            },
         ])
         .column_spacing(12.0)
         .children((

@@ -1,10 +1,14 @@
 //! The hidden test mode for CI:
 //! `spacehawk --smoke <dir> --report <path> [--auto-exit-ms <n>]`.
 //!
-//! It scans the folder, goes through the views by itself, writes a report of `key: value`
-//! lines with a `RESULT` line, and exits with 0 (PASS), 1 (FAIL) or 2 (usage). It cannot
-//! delete anything: [`Smoke::permits`] lets only effects through that read, also when
-//! somebody clicks in the window meanwhile.
+//! It scans the folder, goes through the views and dialogs by itself in both languages,
+//! writes a report of `key: value` lines with a `RESULT` line, and exits with 0 (PASS),
+//! 1 (FAIL) or 2 (usage). It cannot delete anything: [`Smoke::permits`] lets only effects
+//! through that read, also when somebody clicks in the window meanwhile. The confirmation
+//! dialogs are shown, because collecting what they list only reads the tree.
+//!
+//! The name of the current step is kept in a file beside the report, with the extension
+//! `step`, so that the harness can take one screenshot of each.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -17,10 +21,14 @@ use std::time::{Duration, Instant};
 use hawk_actions::How;
 use hawk_model::NodeId;
 
-use super::list::ROWS_BUILT;
+use windows_reactor::WindowSize;
+
+use super::list::{ListEvent, ROWS_BUILT};
+use super::root::Message;
 use crate::app::i18n::Lang;
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
+use crate::app::settings::Theme;
 use crate::app::state::{
     Action, AppState, Dialog, Effect, FilterField, Origin, ScanPhase, SimpleDialog, Tab,
 };
@@ -28,7 +36,7 @@ use crate::app::view::status_text;
 
 pub(crate) const TICK: Duration = Duration::from_millis(200);
 /// How long each step stays on screen, so that a screenshot catches it.
-const HOLD: Duration = Duration::from_millis(1300);
+const HOLD: Duration = Duration::from_millis(2200);
 /// How long a step may take. The scan has only the deadline of the whole run.
 const PATIENCE: Duration = Duration::from_secs(15);
 const DEFAULT_LIMIT: Duration = Duration::from_secs(120);
@@ -97,6 +105,19 @@ fn report(key: &str, value: impl std::fmt::Display) {
     // One line for each fact, whatever a file name contains.
     let value = value.to_string().replace(['\r', '\n'], " ");
     lock(&LINES).push(format!("{key}: {value}"));
+}
+
+/// Proves that the window fits on the screen of the computer.
+pub(crate) fn report_window(size: WindowSize) {
+    report("window", format!("{:.0} x {:.0}", size.width, size.height));
+}
+
+/// Tells the harness which step is on screen. Without the file it only takes fewer
+/// screenshots, so a failure is no failure of the application.
+fn announce(name: &str) {
+    if let Some(run) = RUN.get() {
+        _ = std::fs::write(run.options.report.with_extension("step"), name);
+    }
 }
 
 /// Starts the clock and the thread that ends the program at the limit.
@@ -175,38 +196,55 @@ enum Step {
     Filter,
     Hints,
     Usage,
+    FreeSpace,
     Highlight,
     ZoomIn,
     ZoomReset,
     SortByName,
     SortBySize,
-    Korean,
-    Dialog,
+    Dark,
+    ChooseTarget,
+    Settings,
+    ConfirmRecycle,
+    ConfirmPermanent,
     DeleteIsRefused,
 }
 
-const STEPS: [(Step, &str); 16] = [
-    (Step::Scan, "scan"),
-    (Step::Expand, "expand"),
-    (Step::Keys, "keys"),
-    (Step::SelectFile, "select_file"),
-    (Step::LargeFiles, "large_files"),
-    (Step::Filter, "filter"),
-    (Step::Hints, "hints"),
-    (Step::Usage, "usage"),
-    (Step::Highlight, "highlight"),
-    (Step::ZoomIn, "zoom_in"),
-    (Step::ZoomReset, "zoom_reset"),
-    (Step::SortByName, "sort_by_name"),
-    (Step::SortBySize, "sort_by_size"),
-    (Step::Korean, "korean"),
-    (Step::Dialog, "dialog"),
-    (Step::DeleteIsRefused, "delete_is_refused"),
+/// The steps with the language they are shown in and their names in the report.
+const STEPS: [(Step, Lang, &str); 28] = [
+    (Step::Scan, Lang::En, "scan"),
+    (Step::Expand, Lang::En, "expand"),
+    (Step::Keys, Lang::En, "keys"),
+    (Step::SelectFile, Lang::En, "select_file"),
+    (Step::LargeFiles, Lang::En, "large_files"),
+    (Step::Filter, Lang::En, "filter"),
+    (Step::Hints, Lang::En, "hints"),
+    (Step::Usage, Lang::En, "usage"),
+    (Step::FreeSpace, Lang::En, "free_space"),
+    (Step::Highlight, Lang::En, "highlight"),
+    (Step::ZoomIn, Lang::En, "zoom_in"),
+    (Step::ZoomReset, Lang::En, "zoom_reset"),
+    (Step::SortByName, Lang::En, "sort_by_name"),
+    (Step::SortBySize, Lang::En, "sort_by_size"),
+    (Step::Dark, Lang::En, "dark"),
+    (Step::ChooseTarget, Lang::En, "choose_target"),
+    (Step::Settings, Lang::En, "settings"),
+    (Step::ConfirmRecycle, Lang::En, "confirm_recycle"),
+    (Step::ConfirmPermanent, Lang::En, "confirm_permanent"),
+    (Step::LargeFiles, Lang::Ko, "korean_large_files"),
+    (Step::Hints, Lang::Ko, "korean_hints"),
+    (Step::Usage, Lang::Ko, "korean_usage"),
+    (Step::Highlight, Lang::Ko, "korean_highlight"),
+    (Step::ChooseTarget, Lang::Ko, "korean_choose_target"),
+    (Step::Settings, Lang::Ko, "korean_settings"),
+    (Step::ConfirmRecycle, Lang::Ko, "korean_confirm_recycle"),
+    (Step::ConfirmPermanent, Lang::Ko, "korean_confirm_permanent"),
+    (Step::DeleteIsRefused, Lang::En, "delete_is_refused"),
 ];
 
 /// What the root component does next.
 pub(crate) enum Verdict {
-    Continue(Vec<Action>),
+    Continue(Vec<Message>),
     Done,
 }
 
@@ -224,6 +262,8 @@ pub(crate) struct Smoke {
     failures: Vec<&'static str>,
     deletions_refused: usize,
     effects_refused: usize,
+    /// A confirmation dialog is wanted, so what it lists may be collected.
+    may_plan: bool,
 }
 
 impl Smoke {
@@ -239,6 +279,7 @@ impl Smoke {
             failures: Vec::new(),
             deletions_refused: 0,
             effects_refused: 0,
+            may_plan: false,
         }
     }
 
@@ -255,11 +296,11 @@ impl Smoke {
                 | Effect::BuildRows { .. }
                 | Effect::FindLargeFiles { .. }
                 | Effect::FindHints { .. }
-        );
+        ) || (self.may_plan && matches!(effect, Effect::PlanDelete { .. }));
         if !reads_only {
             self.effects_refused += 1;
         }
-        if matches!(effect, Effect::PlanDelete { .. } | Effect::Delete { .. }) {
+        if !reads_only && matches!(effect, Effect::PlanDelete { .. } | Effect::Delete { .. }) {
             self.deletions_refused += 1;
         }
         reads_only
@@ -271,20 +312,27 @@ impl Smoke {
             let gap = now.duration_since(last).saturating_sub(TICK);
             self.longest_gap = self.longest_gap.max(gap);
         }
-        let Some(&(step, name)) = STEPS.get(self.at) else {
+        let Some(&(step, lang, name)) = STEPS.get(self.at) else {
             self.conclude();
             return Verdict::Done;
         };
         let Some(since) = self.since else {
             *lock(&STEP) = name;
+            announce(name);
             self.since = Some(now);
-            return Verdict::Continue(self.actions(step, state));
+            let mut messages = Vec::new();
+            if state.lang != lang {
+                messages.push(Message::Act(Action::SetLanguage(Some(lang))));
+            }
+            messages.extend(self.messages(step, state));
+            return Verdict::Continue(messages);
         };
         let elapsed = now.duration_since(since);
         if elapsed < HOLD {
             return Verdict::Continue(Vec::new());
         }
-        let outcome = match self.check(step, state) {
+        let shown = self.check(step, state).filter(|_| state.lang == lang);
+        let outcome = match shown {
             Some(outcome) => outcome,
             None if step == Step::Scan || elapsed < PATIENCE => {
                 return Verdict::Continue(Vec::new());
@@ -305,6 +353,7 @@ impl Smoke {
         }
         self.at += 1;
         self.since = None;
+        self.may_plan = false;
         Verdict::Continue(self.clean_up(step))
     }
 
@@ -324,6 +373,21 @@ impl Smoke {
     }
 
     /// What a step does when it begins.
+    fn messages(&mut self, step: Step, state: &AppState) -> Vec<Message> {
+        let mut messages: Vec<Message> = self
+            .actions(step, state)
+            .into_iter()
+            .map(Message::Act)
+            .collect();
+        match step {
+            Step::Filter => messages.push(Message::ShowFilter(true)),
+            // The title of a group: it shows the explanation and selects no entry.
+            Step::Hints => messages.push(Message::Hints(ListEvent::Select(0))),
+            _ => {}
+        }
+        messages
+    }
+
     fn actions(&mut self, step: Step, state: &AppState) -> Vec<Action> {
         let rows = &state.rows.rows;
         match step {
@@ -343,9 +407,14 @@ impl Smoke {
                     .collect()
             }
             Step::LargeFiles => vec![Action::ShowTab(Tab::LargeFiles)],
-            Step::Filter => vec![Action::SetFilter(FilterField::MinSize, "3 MB".to_string())],
+            Step::Filter => vec![
+                Action::SetFilter(FilterField::MinSize, "3 MB".to_string()),
+                // Shows the message about a wrong field, and is not used.
+                Action::SetFilter(FilterField::After, "yesterday".to_string()),
+            ],
             Step::Hints => vec![Action::ShowTab(Tab::Hints)],
             Step::Usage => vec![Action::ShowTab(Tab::Reconciliation)],
+            Step::FreeSpace => vec![Action::SetShowFree(true), Action::SetShowUnexplained(true)],
             Step::Highlight => {
                 let first = state.extensions.first();
                 vec![
@@ -361,8 +430,17 @@ impl Smoke {
             Step::ZoomReset => vec![Action::ZoomReset],
             Step::SortByName => vec![Action::SortBy(SortKey::Name)],
             Step::SortBySize => vec![Action::SortBy(SortKey::Allocated)],
-            Step::Korean => vec![Action::SetLanguage(Some(Lang::Ko))],
-            Step::Dialog => vec![Action::OpenDialog(SimpleDialog::Settings)],
+            Step::Dark => vec![Action::SetTheme(Theme::Dark)],
+            Step::ChooseTarget => vec![Action::OpenDialog(SimpleDialog::ChooseTarget)],
+            Step::Settings => vec![Action::OpenDialog(SimpleDialog::Settings)],
+            Step::ConfirmRecycle => {
+                self.may_plan = true;
+                vec![Action::RequestDelete(How::Recycle)]
+            }
+            Step::ConfirmPermanent => {
+                self.may_plan = true;
+                vec![Action::RequestDelete(How::Permanent)]
+            }
             Step::DeleteIsRefused => vec![
                 Action::RequestDelete(How::Recycle),
                 Action::RequestDelete(How::Permanent),
@@ -372,14 +450,28 @@ impl Smoke {
         }
     }
 
-    fn clean_up(&self, step: Step) -> Vec<Action> {
-        match step {
-            Step::Filter => vec![Action::ClearFilter],
+    fn clean_up(&self, step: Step) -> Vec<Message> {
+        let actions = match step {
+            Step::Filter => {
+                return vec![
+                    Message::Act(Action::ClearFilter),
+                    Message::ShowFilter(false),
+                ];
+            }
+            Step::FreeSpace => {
+                vec![
+                    Action::SetShowFree(false),
+                    Action::SetShowUnexplained(false),
+                ]
+            }
             Step::Highlight => vec![Action::HighlightExtension(None)],
-            Step::Korean => vec![Action::SetLanguage(Some(Lang::En))],
-            Step::Dialog => vec![Action::CloseDialog],
+            Step::Dark => vec![Action::SetTheme(Theme::System)],
+            Step::ChooseTarget | Step::Settings | Step::ConfirmRecycle | Step::ConfirmPermanent => {
+                vec![Action::CloseDialog]
+            }
             _ => Vec::new(),
-        }
+        };
+        actions.into_iter().map(Message::Act).collect()
     }
 
     /// Whether the step has worked, with a fact for the report; `None` to wait longer.
@@ -428,6 +520,7 @@ impl Smoke {
                 let tree = tree?;
                 let mut files = state.large_files.iter();
                 let applied = state.filter.min_size.is_some()
+                    && state.filter_errors == [FilterField::After]
                     && files.all(|&id| state.filter.matches(tree, id));
                 applied.then(|| Ok(format!("{} files", state.large_files.len())))
             }
@@ -436,6 +529,13 @@ impl Smoke {
             }
             Step::Usage => (state.tab == Tab::Reconciliation)
                 .then(|| Ok(format!("{} parts", state.parts.len()))),
+            Step::FreeSpace => (state.show_free && state.show_unexplained).then(|| {
+                Ok(format!(
+                    "{:?} bytes free, {:?} unexplained",
+                    state.treemap_free(),
+                    state.treemap_unexplained()
+                ))
+            }),
             Step::Highlight => match &state.extension_highlight {
                 Some(extension) => Some(Ok(format!("'{extension}'"))),
                 None if state.extensions.is_empty() => Some(Ok("no extensions".to_string())),
@@ -446,9 +546,28 @@ impl Smoke {
             Step::ZoomReset => (state.zoom == NodeId(0)).then(|| Ok("everything".to_string())),
             Step::SortByName => self.sorted(state, SortKey::Name),
             Step::SortBySize => self.sorted(state, SortKey::Allocated),
-            Step::Korean => (state.lang == Lang::Ko).then(|| Ok(status_text(state))),
-            Step::Dialog => {
+            Step::Dark => (state.settings.theme == Theme::Dark).then(|| Ok(status_text(state))),
+            Step::ChooseTarget => matches!(state.dialog, Some(Dialog::ChooseTarget))
+                .then(|| Ok(format!("{} drives", state.drives.len()))),
+            Step::Settings => {
                 matches!(state.dialog, Some(Dialog::Settings)).then(|| Ok("settings".to_string()))
+            }
+            Step::ConfirmRecycle | Step::ConfirmPermanent => {
+                if state.selected.is_none() {
+                    return Some(Ok("nothing selected".to_string()));
+                }
+                match (step, &state.dialog) {
+                    (Step::ConfirmRecycle, Some(Dialog::ConfirmRecycle(request)))
+                    | (Step::ConfirmPermanent, Some(Dialog::ConfirmPermanent(request))) => {
+                        let plan = &request.plan;
+                        Some(Ok(format!(
+                            "{} items offered, {} refused",
+                            plan.item_count(),
+                            plan.refused.len()
+                        )))
+                    }
+                    _ => None,
+                }
             }
             Step::DeleteIsRefused => {
                 if state.dialog.is_some() || state.deleting.is_some() {
@@ -503,6 +622,12 @@ mod tests {
     }
 
     #[test]
+    fn names_every_step_once() {
+        let names: std::collections::HashSet<_> = STEPS.iter().map(|&(_, _, name)| name).collect();
+        assert_eq!(names.len(), STEPS.len());
+    }
+
+    #[test]
     fn refuses_everything_that_does_not_only_read() {
         let mut smoke = Smoke::new(PathBuf::new());
         assert!(smoke.permits(&Effect::ListDrives));
@@ -525,6 +650,9 @@ mod tests {
             how: How::Recycle,
         };
         assert!(!smoke.permits(&plan));
+        // The dialogs may be shown, but nothing they offer may be done.
+        smoke.may_plan = true;
+        assert!(smoke.permits(&plan));
         for how in [How::Recycle, How::Permanent] {
             assert!(!smoke.permits(&Effect::Delete {
                 plan: hawk_actions::plan(Vec::new(), how).confirm(),

@@ -809,7 +809,15 @@ fn a_plan_for_an_earlier_tree_or_request_is_dropped() {
     settle(&mut state, first);
     assert!(state.dialog.is_none());
     settle(&mut state, second);
-    assert!(matches!(state.dialog, Some(Dialog::ConfirmRecycle(_))));
+    let number = |state: &AppState| match &state.dialog {
+        Some(Dialog::ConfirmRecycle(request)) => request.number,
+        _ => panic!("the dialog for the Recycle Bin"),
+    };
+    let shown = number(&state);
+    act(&mut state, Action::CloseDialog);
+    // The same question again is another one: a late answer must not count for it.
+    act(&mut state, Action::RequestDelete(How::Recycle));
+    assert_ne!(number(&state), shown);
     act(&mut state, Action::CloseDialog);
 
     let late = state.handle(Action::RequestDelete(How::Permanent));

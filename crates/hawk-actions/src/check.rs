@@ -326,6 +326,44 @@ pub(crate) mod tests {
         assert_eq!(compare(&root, &target), changed(Change::Contents));
     }
 
+    /// The MFT scanner gives further names of a file the size 0.
+    #[test]
+    fn recognizes_a_folder_with_a_further_name_of_a_file() {
+        let temp = TempDir::new();
+        let root = temp.0.join("root");
+        fs::create_dir(&root).expect("root");
+        let name = root.join("b");
+        fs::write(temp.0.join("a"), b"12345").expect("a");
+        fs::hard_link(temp.0.join("a"), &name).expect("hard link");
+
+        let mut tree = Tree::new(&name_to_wide(temp.0.as_os_str()));
+        let mut add = |parent, path: &Path, kind, flags, logical| {
+            let info = stat(path).expect("stat");
+            let new = NewNode {
+                name: &name_to_wide(&info.name),
+                kind,
+                flags,
+                logical,
+                allocated: 0,
+                modified: info.modified,
+                created: info.created,
+                attributes: info.attributes,
+            };
+            tree.add_child(parent, &new).expect("add")
+        };
+        let (top, plain) = (NodeId(0), NodeFlags::default());
+        add(top, &temp.0.join("a"), NodeKind::File, plain, 5);
+        let dir = add(top, &root, NodeKind::Dir, plain, 0);
+        let link = add(dir, &name, NodeKind::File, NodeFlags::HARD_LINK, 0);
+
+        let checked = compare(&root, &Target::from_tree(&tree, dir)).expect("unchanged");
+        assert_eq!(checked.logical, 5);
+        assert!(compare(&name, &Target::from_tree(&tree, link)).is_ok());
+        fs::write(&name, b"123456").expect("change");
+        assert!(compare(&root, &Target::from_tree(&tree, dir)).is_err());
+        assert!(compare(&name, &Target::from_tree(&tree, link)).is_err());
+    }
+
     #[test]
     fn stops_when_cancelled() {
         let temp = TempDir::new();

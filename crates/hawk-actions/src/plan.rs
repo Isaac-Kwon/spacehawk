@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use hawk_platform::fs::attr;
 
-use crate::path::{Key, WinPath};
+use crate::path::{Key, WinPath, check_inner_name};
 use crate::protect::Protection;
 use crate::report::Refusal;
 use crate::target::Target;
@@ -132,6 +132,7 @@ pub(crate) fn admit(
         let contents = target.contents.as_ref().ok_or(Refusal::UnknownContents)?;
         for item in contents.items() {
             check_inner(item.is_link, item.attributes)?;
+            check_inner_name(&item.name).map_err(Refusal::Path)?;
         }
     }
     Ok(path)
@@ -264,6 +265,31 @@ mod tests {
                 refusal(Target::from_tree(&tree, dir), how),
                 Some(Refusal::ContainsLink)
             );
+        }
+    }
+
+    #[test]
+    fn refuses_a_folder_with_a_name_that_leads_out_of_it() {
+        let refused = |name: &str| {
+            let mut tree = Tree::new(&wide(r"C:\x"));
+            let (dir, name) = (wide("dir"), wide(name));
+            let dir = tree
+                .add_child(tree.root(), &node(&dir, NodeKind::Dir, 0))
+                .expect("dir");
+            tree.add_child(dir, &node(&name, NodeKind::Dir, 0))
+                .expect("inner");
+            refusal(Target::from_tree(&tree, dir), How::Permanent)
+        };
+        for name in [".. ", "...", ". ."] {
+            let reason = Refusal::Path(PathProblem::DotOrSpace);
+            assert_eq!(refused(name), Some(reason), "{name:?}");
+        }
+        for name in [r"a\..\..\b", "a/b"] {
+            let reason = Refusal::Path(PathProblem::BadName);
+            assert_eq!(refused(name), Some(reason), "{name:?}");
+        }
+        for name in [".git", "a.", "a~1", "..a"] {
+            assert_eq!(refused(name), None, "{name:?}");
         }
     }
 

@@ -5,6 +5,7 @@
 //! further actions. Nothing here uses the user interface crates, and nothing here is
 //! specific to Windows except what the crates below it do.
 
+pub(crate) mod columns;
 pub(crate) mod i18n;
 pub(crate) mod input;
 pub(crate) mod rows;

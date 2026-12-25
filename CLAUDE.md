@@ -4,30 +4,9 @@ Standing instructions for coding sessions on spacehawk, a Windows disk space ana
 Rust. `KICKOFF.md` is the full brief; read it before non-trivial work. If this file and
 KICKOFF.md disagree, KICKOFF.md wins.
 
-Milestone status: **M0 is complete** (results in `docs/feasibility.md`). **M1 is in progress**:
-see "Handoff" directly below.
-
-## Handoff (2026-12-25, moved from the VS Code session to a cloud session)
-
-State of `main` when work moved:
-
-- Written and reviewed by parallel agents, but **never compiled**: `hawk-model` (tree arena,
-  filters, extension statistics, synthetic trees), `hawk-platform::fs` (directory listing),
-  `winrt::volume_file_system`, `launch::make_junction`, the `hawk-scan` walker (`source`,
-  `estimate`, `walker`, `scan`), the `hawk` commands `scan`, `check-sizes` and
-  `bench synthetic`, `ci/run-m1.ps1` with the CI job `m1`, and early work for later
-  milestones: `hawk-treemap` (M3 layout and rendering) and the NTFS file-record parser in
-  `hawk-scan/src/ntfs` (M4).
-- The cross-crate integration check was interrupted. Expect compile, clippy and test failures
-  in the first CI run.
-
-Next steps:
-
-1. Read the CI run of the handoff commit (`gh run list`, `gh run view <id> --log-failed`) and
-   fix until every job is green. Never weaken a test or a rule to get there.
-2. Download the artifact `m1-results`, check `hawk check-sizes` and the timed scan, and write
-   the M1 results into `docs/`.
-3. Continue with M2 to M6 (KICKOFF section 11).
+Milestone status: M0 is complete (`docs/feasibility.md`). **M1 to M6 are implemented**; what was
+checked, and what was not, is in `docs/milestones.md`. Open: the owner's checks on the reference
+PC (KICKOFF section 9 and M4), and the limits listed there.
 
 Decisions taken for the owner (told to the owner, not objected to; the owner may change them):
 
@@ -37,6 +16,8 @@ Decisions taken for the owner (told to the owner, not objected to; the owner may
 
 ## Working agreements (from the owner)
 
+- Exception, 2026-12-25: inside a cloud container, `cargo check`, `clippy` and `test` are
+  allowed. The next rule is about the owner's machine.
 - **Build and test on GitHub Actions, not on the development machine.** Do not run
   `cargo build`, `check`, `clippy`, `test`, `run`, `doc` or `bench` locally, and do not run
   project binaries. Locally allowed: `cargo fmt`, `cargo tree`, `cargo metadata`,

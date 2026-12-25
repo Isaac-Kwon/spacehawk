@@ -8,21 +8,33 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hawk_model::hints::HintGroup;
-use hawk_model::{ExtensionStat, NodeId, Tree};
+use hawk_model::{ExtensionStat, NodeFlags, NodeId, Tree};
 use hawk_treemap::extension_color;
 use windows_reactor::{Callback, Color, Menu, ViewContext};
 
 use super::chrome::{entry_menu, extension_menu};
 use super::list::{CellContent, Column, ListEvent, ListInput, RowContent, Rows};
 use super::root::{Message, Root};
+use crate::app::columns::{NameRoom, Room};
 use crate::app::i18n::{self, Lang, Text, t};
 use crate::app::rows::Row;
 use crate::app::settings;
 use crate::app::state::AppState;
 use crate::app::view::{
     EntryCells, accessible_header, column_title, entry_cells, extension_cells, hint_summary,
-    hint_texts, marks_text, sorted_column, status_text,
+    hint_texts, marks_signs, marks_text, sorted_column, status_text,
 };
+
+// Where the space runs out, the logical size goes before the number of files and the time.
+const PERCENT: Room = Room::new(100.0, 78.0, 0);
+const ALLOCATED: Room = Room::new(92.0, 86.0, 0);
+const LOGICAL: Room = Room::new(80.0, 72.0, 3);
+const FILES: Room = Room::new(68.0, 60.0, 2);
+const MODIFIED: Room = Room::new(116.0, 96.0, 1);
+/// The share of the names in the folder tree.
+const TREE_NAMES: f64 = 0.41;
+/// Useless when narrow, and the bottom bar shows the path of the selected file anyway.
+const FOLDER: Room = Room::new(300.0, 180.0, 4);
 
 /// Rows with a revision that moves only when the data behind them does.
 struct Cached {
@@ -181,10 +193,13 @@ impl Rows for NoRows {
 /// Stands in for a row that does not exist, which the list never asks for.
 fn blank() -> RowContent {
     RowContent {
+        in_tree: false,
         depth: 0,
         expanded: None,
         swatch: None,
         text: String::new(),
+        is_path: false,
+        details: None,
         note: None,
         cells: Vec::new(),
         description: String::new(),
@@ -221,11 +236,13 @@ impl Rows for TreeSource {
             return blank();
         };
         let cells = entry_cells(self.lang, &self.tree, row.id);
+        let flags = self.tree.flags(row.id);
         RowContent {
+            in_tree: true,
             depth: row.depth,
             expanded: row.has_children.then_some(row.expanded),
-            swatch: None,
-            note: marks_text(self.lang, self.tree.flags(row.id)),
+            note: marks_signs(flags),
+            details: Some(with_marks(&cells.name, self.lang, flags)),
             text: if cells.is_folder {
                 format!("\u{1F4C1} {}", cells.name)
             } else {
@@ -233,7 +250,16 @@ impl Rows for TreeSource {
             },
             description: cells.accessible.clone(),
             cells: entry_columns(cells),
+            ..blank()
         }
+    }
+}
+
+/// A name or path with what is special about the entry in words, for a tooltip.
+fn with_marks(name: &str, lang: Lang, flags: NodeFlags) -> String {
+    match marks_text(lang, flags) {
+        Some(marks) => format!("{name}\n{marks}"),
+        None => name.to_string(),
     }
 }
 
@@ -302,6 +328,7 @@ impl Rows for FileSource {
             return blank();
         };
         let cells = entry_cells(self.lang, &self.tree, id);
+        let flags = self.tree.flags(id);
         let folder = self
             .tree
             .parent(id)
@@ -309,14 +336,15 @@ impl Rows for FileSource {
             .unwrap_or_default();
         RowContent {
             swatch: Some(swatch(&hawk_treemap::extension_of(&cells.name))),
+            details: Some(with_marks(&cells.name, self.lang, flags)),
             text: cells.name,
-            note: marks_text(self.lang, self.tree.flags(id)),
+            note: marks_signs(flags),
             description: format!("{}, {folder}", cells.accessible),
             cells: vec![
                 CellContent::Text(cells.allocated),
                 CellContent::Text(cells.logical),
                 CellContent::Text(cells.modified),
-                CellContent::Text(folder),
+                CellContent::Path(folder),
             ],
             ..blank()
         }
@@ -382,23 +410,38 @@ impl Rows for HintSource {
         RowContent {
             depth: 1,
             description: format!("{path}, {allocated}"),
+            details: Some(with_marks(&path, self.lang, self.tree.flags(id))),
             text: path,
-            note: marks_text(self.lang, self.tree.flags(id)),
+            is_path: true,
+            note: marks_signs(self.tree.flags(id)),
             cells: vec![CellContent::Text(allocated)],
             ..blank()
         }
     }
 }
 
-fn plain(lang: Lang, title: Text, width: Option<f64>) -> Column {
+fn plain(lang: Lang, title: Text, room: Option<Room>) -> Column {
+    let is_text = room.is_none() || title == Text::ColumnPath;
     let title = t(lang, title);
     Column {
         title: title.to_string(),
-        width,
+        room,
+        is_text,
         sortable: false,
         descending: None,
         description: title.to_string(),
     }
+}
+
+fn tree_room(column: settings::Column) -> Option<Room> {
+    Some(match column {
+        settings::Column::Name => return None,
+        settings::Column::Percent => PERCENT,
+        settings::Column::Allocated => ALLOCATED,
+        settings::Column::Logical => LOGICAL,
+        settings::Column::Files => FILES,
+        settings::Column::Modified => MODIFIED,
+    })
 }
 
 fn tree_columns(state: &AppState) -> Vec<Column> {
@@ -407,8 +450,15 @@ fn tree_columns(state: &AppState) -> Vec<Column> {
         .into_iter()
         .map(|column| Column {
             title: column_title(state.lang, column).to_string(),
-            width: (column != settings::Column::Name)
-                .then(|| f64::from(state.settings.columns.get(column))),
+            room: tree_room(column).map(|room| {
+                // The order of the rows would be a riddle without its column.
+                let is_sorted = sorted_column(sort) == column;
+                Room {
+                    give_up: if is_sorted { 0 } else { room.give_up },
+                    ..room
+                }
+            }),
+            is_text: column == settings::Column::Name,
             sortable: true,
             descending: (sorted_column(sort) == column).then_some(sort.descending),
             description: accessible_header(state.lang, column, sort),
@@ -421,6 +471,7 @@ struct Parts {
     name: Text,
     empty: String,
     columns: Vec<Column>,
+    name_room: NameRoom,
     selected: Option<usize>,
     reveal: u64,
     menu: Menu,
@@ -432,6 +483,7 @@ fn input(lang: Lang, source: &Cached, epoch: u64, parts: Parts) -> ListInput {
         name: t(lang, parts.name).to_string(),
         empty_text: parts.empty,
         columns: Rc::new(parts.columns),
+        name_room: parts.name_room,
         rows: Rc::clone(&source.rows),
         revision: source.revision,
         epoch,
@@ -453,6 +505,7 @@ impl Sources {
                 String::new()
             },
             columns: tree_columns(state),
+            name_room: NameRoom::Share(TREE_NAMES),
             selected: state.rows.cursor(),
             reveal: state.scroll_to.map_or(0, |scroll| scroll.serial),
             menu: entry_menu(state, true, context),
@@ -472,11 +525,12 @@ impl Sources {
             empty: String::new(),
             columns: vec![
                 plain(lang, Text::ColumnExtension, None),
-                plain(lang, Text::ColumnPercent, Some(110.0)),
-                plain(lang, Text::ColumnAllocated, Some(100.0)),
-                plain(lang, Text::ColumnLogical, Some(90.0)),
-                plain(lang, Text::ColumnFiles, Some(70.0)),
+                plain(lang, Text::ColumnPercent, Some(PERCENT)),
+                plain(lang, Text::ColumnAllocated, Some(ALLOCATED)),
+                plain(lang, Text::ColumnLogical, Some(LOGICAL)),
+                plain(lang, Text::ColumnFiles, Some(FILES)),
             ],
+            name_room: NameRoom::Width(112.0),
             selected: marked.and_then(|marked| {
                 let mut stats = state.extensions.iter();
                 stats.position(|stat| stat.extension == marked)
@@ -500,11 +554,12 @@ impl Sources {
             empty,
             columns: vec![
                 plain(lang, Text::ColumnName, None),
-                plain(lang, Text::ColumnAllocated, Some(100.0)),
-                plain(lang, Text::ColumnLogical, Some(90.0)),
-                plain(lang, Text::ColumnModified, Some(120.0)),
-                plain(lang, Text::ColumnPath, Some(200.0)),
+                plain(lang, Text::ColumnAllocated, Some(ALLOCATED)),
+                plain(lang, Text::ColumnLogical, Some(LOGICAL)),
+                plain(lang, Text::ColumnModified, Some(MODIFIED)),
+                plain(lang, Text::ColumnPath, Some(FOLDER)),
             ],
+            name_room: NameRoom::Share(0.36),
             selected: selected_file(state),
             reveal: 0,
             menu: entry_menu(state, true, context),
@@ -520,8 +575,9 @@ impl Sources {
             empty: t(lang, Text::NoHints).to_string(),
             columns: vec![
                 plain(lang, Text::ColumnPath, None),
-                plain(lang, Text::ColumnAllocated, Some(100.0)),
+                plain(lang, Text::ColumnAllocated, Some(ALLOCATED)),
             ],
+            name_room: NameRoom::Share(0.5),
             selected: self.hint_selected,
             reveal: 0,
             menu: entry_menu(state, !self.on_hint_title(), context),
@@ -535,4 +591,35 @@ impl Sources {
 pub(crate) fn selected_file(state: &AppState) -> Option<usize> {
     let selected = state.selected?;
     state.large_files.iter().position(|&id| id == selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::columns::layout;
+
+    /// The columns of the tree in a window of this width with the usual division.
+    fn tree_in(window: f64) -> (Vec<settings::Column>, f64) {
+        let all = settings::Column::ALL;
+        let rooms: Vec<Room> = all.into_iter().filter_map(tree_room).collect();
+        let width = (window - 28.0) * 0.62;
+        let layout = layout(width, NameRoom::Share(TREE_NAMES), &rooms);
+        let shown = layout.shown.iter();
+        let shown = shown.filter_map(|&(position, _)| all.get(position + 1).copied());
+        (shown.collect(), layout.name)
+    }
+
+    #[test]
+    fn the_tree_has_room_for_names_and_times_in_small_windows() {
+        use settings::Column::{Allocated, Files, Logical, Modified, Percent};
+        let (shown, name) = tree_in(1280.0);
+        assert_eq!(shown, [Percent, Allocated, Logical, Files, Modified]);
+        assert!(name >= 340.0, "{name}");
+        let (shown, name) = tree_in(1024.0);
+        assert_eq!(shown, [Percent, Allocated, Files, Modified]);
+        assert!(name >= 260.0, "{name}");
+        let (shown, name) = tree_in(800.0);
+        assert_eq!(shown, [Percent, Allocated, Modified]);
+        assert!(name >= 180.0, "{name}");
+    }
 }

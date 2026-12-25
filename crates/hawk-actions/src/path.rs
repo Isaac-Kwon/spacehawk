@@ -14,6 +14,7 @@ const BACKSLASH: u16 = b'\\' as u16;
 const COLON: u16 = b':' as u16;
 const DOT: u16 = b'.' as u16;
 const SPACE: u16 = b' ' as u16;
+const SLASH: u16 = b'/' as u16;
 /// Longer paths (`MAX_PATH` less the terminating zero) are not handled by the shell
 /// functions behind WinRT.
 pub(crate) const MAX_LEN: usize = 259;
@@ -192,6 +193,22 @@ fn check_name(name: &[u16]) -> Result<(), PathProblem> {
         return Err(PathProblem::ShortName);
     }
     Ok(())
+}
+
+/// Why a name inside a folder could lead a function that takes ordinary paths out of that
+/// folder: `.. ` becomes `..` there, and a `\` in a name separates folders. Windows does
+/// not create such names, but other systems and damage can.
+pub(crate) fn check_inner_name(name: &[u16]) -> Result<(), PathProblem> {
+    if name.iter().all(|unit| matches!(*unit, DOT | SPACE)) {
+        Err(PathProblem::DotOrSpace)
+    } else if name
+        .iter()
+        .any(|unit| matches!(*unit, 0 | BACKSLASH | SLASH))
+    {
+        Err(PathProblem::BadName)
+    } else {
+        Ok(())
+    }
 }
 
 /// `NUL`, `com1.txt` and the like, which some functions take for the device.

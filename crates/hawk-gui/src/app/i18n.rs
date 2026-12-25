@@ -115,6 +115,7 @@ texts! {
     ZoomOut: "축소", "Zoom out";
     ZoomReset: "전체 보기", "Show everything";
     ClearHighlight: "강조 해제", "Clear highlight";
+    ClearHighlightOf: "{0} 강조 해제", "Clear highlight of {0}";
     ShowFreeSpace: "여유 공간 표시", "Show free space";
     ShowUnexplained: "확인되지 않은 공간 표시", "Show unexplained space";
     ExportCsv: "CSV로 내보내기", "Export as CSV";
@@ -127,16 +128,21 @@ texts! {
     Hints: "정리 힌트", "Cleanup hints";
     Reconciliation: "사용 공간 분석", "Used space";
     Treemap: "트리맵", "Treemap";
+    TreemapFailed: "트리맵을 그릴 수 없습니다.", "The treemap cannot be drawn.";
+    TreemapSmallItems: "작은 항목 수", "Small items";
+    TreemapFolderItself: "폴더 자체가 쓰는 공간", "Used by the folder itself";
+    TreemapSpaceHelp: "여유 공간과 확인되지 않은 공간은 드라이브 전체를 검사했을 때만 트리맵에 표시할 수 있습니다.",
+        "The treemap can show free and unexplained space only after a whole drive has been scanned.";
     TreemapHelp: "사각형의 넓이는 파일의 디스크 할당 크기입니다. 같은 내용을 폴더 목록과 큰 파일 목록에서도 볼 수 있습니다.",
         "The area of each rectangle is the size on disk of a file. The folder and large file lists show the same items.";
 
     // Columns
     ColumnName: "이름", "Name";
     ColumnPercent: "비율", "Percent";
-    ColumnAllocated: "디스크 할당 크기", "Size on disk";
+    ColumnAllocated: "할당 크기", "Size on disk";
     ColumnLogical: "크기", "Size";
     ColumnFiles: "파일 수", "Files";
-    ColumnModified: "수정한 날짜(UTC)", "Modified (UTC)";
+    ColumnModified: "수정일(UTC)", "Modified (UTC)";
     ColumnExtension: "확장자", "Extension";
     ColumnPath: "경로", "Path";
     NoExtension: "(확장자 없음)", "(no extension)";
@@ -158,9 +164,9 @@ texts! {
     FilterMaxSize: "최대 크기", "Maximum size";
     FilterAfter: "이 날짜부터", "Modified from";
     FilterBefore: "이 날짜까지", "Modified until";
-    FilterSizeHint: "예: 100 MB", "Such as 100 MB";
-    FilterDateHint: "예: 2025-01-01", "Such as 2025-01-01";
-    FilterBadSize: "크기를 인식할 수 없습니다. 예: 100 MB", "Not a size. Example: 100 MB";
+    FilterSizeHint: "예: 100 MiB", "For example 100 MiB";
+    FilterDateHint: "예: 2025-01-01", "For example 2025-01-01";
+    FilterBadSize: "크기를 인식할 수 없습니다. 예: 100 MiB", "Not a size. Example: 100 MiB";
     FilterBadDate: "날짜를 인식할 수 없습니다. 예: 2025-01-01", "Not a date. Example: 2025-01-01";
     ClearFilter: "필터 지우기", "Clear filter";
     NoMatches: "조건에 맞는 파일이 없습니다.", "No files match the filter.";
@@ -173,7 +179,7 @@ texts! {
     ScanningPart: "{1}개 중 {0}번째 드라이브: {2}", "Drive {0} of {1}: {2}";
     RefreshingFolder: "{0} 새로 고치는 중...", "Refreshing {0}...";
     Cancelling: "취소하는 중...", "Cancelling...";
-    ScanDone: "검사를 마쳤습니다({0}초).", "Scan finished ({0} s).";
+    ScanDone: "검사 완료({0}초)", "Scan finished ({0} s)";
     ScanCancelled: "검사를 취소했습니다. 결과가 완전하지 않습니다.", "The scan was cancelled. The results are incomplete.";
     RefreshCancelled: "새로 고침을 취소했습니다. 이전 결과를 표시합니다.", "The refresh was cancelled. The earlier results are shown.";
     ScanFailed: "검사하지 못했습니다.", "The scan failed.";
@@ -185,8 +191,8 @@ texts! {
     EstimatedHelp: "이 검사는 할당 크기를 추정하고 하드 링크를 중복 계산합니다. 관리자 권한으로 NTFS 드라이브 전체를 검사하면 정확한 값을 얻을 수 있습니다.",
         "This kind of scan estimates sizes on disk and counts hard links more than once. Scanning a whole NTFS drive with administrator rights gives exact values.";
     FellBack: "MFT를 읽을 수 없어 폴더를 하나씩 검사했습니다.", "The MFT could not be read, so the folders were scanned one by one.";
-    SkippedFolders: "건너뛴 폴더 {0}개", "{0} folders skipped";
-    UnreadEntries: "읽지 못한 항목 {0}개", "{0} entries could not be read";
+    SkippedFolders: "건너뛴 폴더 {0}개", "Skipped folders: {0}";
+    UnreadEntries: "읽지 못한 항목 {0}개", "Unreadable entries: {0}";
     SkippedTitle: "건너뛴 폴더", "Skipped folders";
     SkippedHelp: "이 폴더의 내용은 합계에 포함되지 않았습니다.", "The contents of these folders are not included in the totals.";
     SkippedDenied: "액세스 거부됨", "Access denied";
@@ -218,6 +224,7 @@ texts! {
     PermanentDone: "항목 {0}개를 영구 삭제했습니다.", "Items permanently deleted: {0}";
     DeleteResultTitle: "삭제 결과", "Deletion results";
     DeleteSomeFailed: "삭제하지 못한 항목이 있습니다.", "Some items were not deleted.";
+    DeleteSomeLost: "휴지통에서 확인되지 않는 항목이 있습니다. 영구 삭제되었을 수 있습니다.", "Some items are gone but not in the Recycle Bin. They may have been permanently deleted.";
     DeleteUncertain: "삭제가 중간에 멈췄습니다. 새로 고쳐서 현재 상태를 확인하세요.", "Deleting stopped unexpectedly. Refresh to see the current state.";
 
     // Refusals and outcomes
@@ -289,7 +296,7 @@ texts! {
     HintInstaller: "설치 파일과 임시 파일", "Installer leftovers and temporary files";
     HintInstallerHelp: "임시 파일, 내려받은 설치 파일, Windows와 설치 프로그램이 남긴 파일입니다. Windows 폴더는 저장소 설정이나 디스크 정리로 정리하세요. 설치 관리자 캐시를 직접 지우면 프로그램을 복구, 업데이트하거나 제거하지 못할 수 있습니다.",
         "Temporary files, downloaded installers and files left by Windows and setup programs. Use Storage settings or Disk Cleanup for the Windows folders. Removing installer caches by hand can break repairing, updating or uninstalling programs.";
-    HintSummary: "{0}개 항목, {1}", "{0} items, {1}";
+    HintSummary: "{0}개, {1}", "{0} found, {1}";
 
     // Export
     ExportTitle: "내보내기", "Export";

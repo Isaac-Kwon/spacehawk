@@ -25,7 +25,7 @@ use super::rows::{
     Block, BlockRequest, CarriedView, Key, Move, Reveal, SortKey, TreeRows, ViewSnapshot,
     is_ancestor,
 };
-use super::settings::{Column, Panels, Settings, Theme};
+use super::settings::{Panels, Settings, Theme, WindowBounds};
 
 /// How many files the list of large files holds.
 pub(crate) const LARGE_FILE_LIMIT: usize = 1000;
@@ -369,6 +369,8 @@ pub(crate) enum Dialog {
 pub(crate) struct DeleteRequest {
     /// Accepted and refused items, with their count and allocated size.
     pub(crate) plan: Plan,
+    /// Different for every request, so that an answer cannot count for another one.
+    pub(crate) number: u64,
     nodes: Vec<NodeId>,
 }
 
@@ -574,6 +576,8 @@ pub(crate) enum Action {
     SetShowUnexplained(bool),
     /// The panel borders were moved.
     SetPanels(Panels),
+    /// The window was moved, resized or maximized.
+    SetWindow(WindowBounds),
 
     /// The drives of this computer.
     DrivesListed(Vec<DriveInfo>),
@@ -1095,6 +1099,14 @@ impl AppState {
                 self.settings.panels = panels.clamped();
                 self.save_settings()
             }
+            Action::SetWindow(bounds) => {
+                let bounds = bounds.checked();
+                if bounds.is_none() || bounds == self.settings.window {
+                    return Vec::new();
+                }
+                self.settings.window = bounds;
+                self.save_settings()
+            }
 
             Action::DrivesListed(drives) => {
                 self.drives = drives;
@@ -1171,7 +1183,11 @@ impl AppState {
                 let current = latest.is_current() && tree_revision == self.tree_revision;
                 if current && self.dialog.is_none() && !self.is_busy() {
                     let how = plan.how();
-                    let request = DeleteRequest { plan, nodes };
+                    let request = DeleteRequest {
+                        plan,
+                        number: latest.number,
+                        nodes,
+                    };
                     self.dialog = Some(match how {
                         How::Recycle => Dialog::ConfirmRecycle(request),
                         How::Permanent => Dialog::ConfirmPermanent(request),

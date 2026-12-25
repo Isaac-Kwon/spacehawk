@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use hawk_actions::How;
 use hawk_platform::DriveLetter;
@@ -18,18 +19,23 @@ use super::smoke::{self, Smoke, Verdict};
 use super::split::{DragStep, Edge, Split, splitter};
 use super::treemap::TreemapEvent;
 use crate::app::i18n::{Lang, Text, t};
-use crate::app::settings::{self, Settings, Theme};
+use crate::app::settings::{self, Settings, Theme, WindowBounds};
 use crate::app::state::{Action, AppState, Dialog, Effect, FilterField, Origin, SimpleDialog};
 use crate::app::worker;
 
-const START_SIZE: WindowSize = WindowSize {
+/// Assumed for dragging a border until the window reports its size.
+const FIRST_SIZE: WindowSize = WindowSize {
     width: 1280.0,
-    height: 860.0,
+    height: 800.0,
 };
+/// Fits a screen of 1024 x 768, and one of 1366 x 768 at 125 percent. The columns of the
+/// lists adapt to it.
 const LEAST_SIZE: WindowSize = WindowSize {
-    width: 900.0,
-    height: 600.0,
+    width: 800.0,
+    height: 520.0,
 };
+/// How long the window must stay where it is before that is saved.
+const SETTLED: Duration = Duration::from_secs(1);
 /// Smallest size of a panel, whatever its share.
 const LEAST_PANEL: f64 = 160.0;
 
@@ -59,6 +65,10 @@ pub(crate) enum Message {
     ShowFilter(bool),
     Split(Edge, DragStep),
     Resized(WindowSize),
+    /// The window was moved, resized or maximized.
+    Placed(WindowPlacement),
+    /// It has stayed there.
+    Settled(WindowBounds),
     Scheme(ColorScheme),
     Drive(DriveLetter, bool),
     FolderText(Rc<str>),
@@ -91,6 +101,10 @@ pub(crate) struct Root {
     smoke: Option<Smoke>,
     /// Dropping it would stop the test mode.
     timer: Option<ComponentTimer>,
+    /// Where the window opens. Only its first value counts.
+    placement: WindowPlacement,
+    /// Saves the place of the window; a new one cancels it.
+    placing: Option<ComponentTimer>,
 }
 
 impl Root {
@@ -272,6 +286,7 @@ impl Root {
             TreemapEvent::Open(id) => Action::ZoomIn(id),
             TreemapEvent::Hover(id) => Action::Hover(id),
             TreemapEvent::ZoomOut => Action::ZoomOut,
+            TreemapEvent::ClearHighlight => Action::HighlightExtension(None),
         };
         self.act(action, context);
     }
@@ -300,10 +315,10 @@ impl Root {
                 _ = context.close_window();
                 None
             }
-            (DialogKind::ConfirmRecycle, ContentDialogResult::Primary) => {
+            (DialogKind::ConfirmRecycle(_), ContentDialogResult::Primary) => {
                 Some(Action::ConfirmDelete(How::Recycle))
             }
-            (DialogKind::ConfirmPermanent, ContentDialogResult::Primary) => {
+            (DialogKind::ConfirmPermanent(_), ContentDialogResult::Primary) => {
                 Some(Action::ConfirmDelete(How::Permanent))
             }
             (DialogKind::Export, ContentDialogResult::Primary) => {
@@ -337,9 +352,9 @@ impl Root {
             return;
         };
         match smoke.tick(&self.state) {
-            Verdict::Continue(actions) => {
-                for action in actions {
-                    self.act(action, context);
+            Verdict::Continue(messages) => {
+                for message in messages {
+                    self.update(message, context);
                 }
                 self.timer = Some(tick_later(context));
             }
@@ -376,7 +391,8 @@ impl Component for Root {
             .targets
             .first()
             .map_or_else(String::new, |target| target.text());
-        let split = Split::new(settings.panels, START_SIZE);
+        let split = Split::new(settings.panels, FIRST_SIZE);
+        let bounds = settings.window.unwrap_or(WindowBounds::FIRST);
         let (state, effects) = AppState::new(settings, lang);
         let timer = smoke.is_some().then(|| tick_later(context));
         let mut root = Self {
@@ -395,6 +411,14 @@ impl Component for Root {
             },
             smoke,
             timer,
+            placement: WindowPlacement {
+                x: bounds.x,
+                y: bounds.y,
+                width: bounds.width,
+                height: bounds.height,
+                maximized: bounds.maximized,
+            },
+            placing: None,
         };
         root.start(effects, context);
         root.ui.sources.refresh(&root.state);
@@ -435,7 +459,29 @@ impl Component for Root {
                     self.act(Action::SetPanels(panels), context);
                 }
             }
-            Message::Resized(size) => self.ui.split.window = size,
+            Message::Resized(size) => {
+                self.ui.split.window = size;
+                if self.smoke.is_some() {
+                    smoke::report_window(size);
+                }
+            }
+            Message::Placed(placement) => {
+                let bounds = WindowBounds {
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width,
+                    height: placement.height,
+                    maximized: placement.maximized,
+                };
+                if self.smoke.is_none() {
+                    self.placing =
+                        Some(context.set_local_timeout(SETTLED, move || Message::Settled(bounds)));
+                }
+            }
+            Message::Settled(bounds) => {
+                self.placing = None;
+                self.act(Action::SetWindow(bounds), context);
+            }
             Message::Scheme(scheme) => self.ui.dark = scheme == ColorScheme::Dark,
             Message::Drive(drive, chosen) => {
                 self.ui.drives.retain(|&known| known != drive);
@@ -466,7 +512,7 @@ impl Component for Root {
         let lang = state.lang;
         context.window_visuals(
             WindowVisuals::new()
-                .client_size(START_SIZE.width, START_SIZE.height)
+                .initial_placement(self.placement)
                 .constraints(WindowConstraints {
                     min_width: Some(LEAST_SIZE.width),
                     min_height: Some(LEAST_SIZE.height),
@@ -480,6 +526,8 @@ impl Component for Root {
         );
         let resized = context.callback(Message::Resized);
         context.on_window_size(resized);
+        let placed = context.callback(Message::Placed);
+        context.on_window_placement(placed);
         let scheme = context.callback(Message::Scheme);
         context.on_color_scheme(scheme);
 
@@ -535,10 +583,17 @@ impl Component for Root {
             ))
             .content_dialog(dialogs::dialog(state, ui, context));
         let sender = context.sender();
-        let refresh = RoutedCallback::new(move |info: KeyEventInfo| {
-            is_refresh(&info) && sender.send(Message::Act(Action::RefreshAll))
+        let highlighted = state.extension_highlight.is_some();
+        let keys = RoutedCallback::new(move |info: KeyEventInfo| {
+            if is_refresh(&info) {
+                return sender.send(Message::Act(Action::RefreshAll));
+            }
+            highlighted
+                && info.key == VirtualKey::ESCAPE
+                && info.modifiers == InputModifiers::NONE
+                && sender.send(Message::Act(Action::HighlightExtension(None)))
         });
-        let content = Border::new().on_preview_key_down(refresh).content(content);
+        let content = Border::new().on_preview_key_down(keys).content(content);
         let title = match &state.target {
             Some(target) => format!("{} - {}", target.text(), t(lang, Text::AppName)),
             None => t(lang, Text::AppName).to_string(),

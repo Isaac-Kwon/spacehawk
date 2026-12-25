@@ -7,13 +7,15 @@
     CI HARNESS ONLY. Product code never calls PowerShell (KICKOFF rule 11).
 
     Runs `spacehawk --smoke <dir> --report <path> --auto-exit-ms N` on a fixture folder made
-    here and on Program Files. In that mode the application scans the folder, walks through
-    expanding, selecting, tabs, filter, sorting and zoom by itself, and closes. It refuses
-    every action that deletes something or starts another program.
+    here, on Program Files and on the system drive. In that mode the application fills the
+    screen, scans the folder, walks through its pages and dialogs in English and Korean by
+    itself, and closes. It shows the confirmation dialogs, but refuses every action that
+    deletes something or starts another program.
 
-    Reports (*.txt), logs (*.log), screenshots (*.png, named after the seconds since the
-    start) and summary.md are written to the output folder. Every check runs even when an
-    earlier one failed; the exit code is 1 if any check FAILED.
+    Reports (*.txt), logs (*.log), screenshots (*.png) and summary.md are written to the
+    output folder. There is one screenshot of each step, named after its number and the name
+    of the step, and a few of the scan with the seconds since the start. Every check runs even
+    when an earlier one failed; the exit code is 1 if any check FAILED.
 
     The checks open windows and take screenshots of the primary screen, and the second one
     reads the metadata of Program Files. Ask the owner before running this on their machine.
@@ -108,6 +110,19 @@ function Read-Lines([string]$Path) {
     Get-Content -LiteralPath $Path -Encoding UTF8
 }
 
+# The current step, or nothing while the application is writing it. The name becomes a part
+# of a file name, so anything else than a plain word is ignored.
+function Read-Step([string]$Path) {
+    try {
+        $text = [System.IO.File]::ReadAllText($Path)
+        if ($text -cmatch '^[a-z_]+$') { return $text }
+    }
+    catch {
+        # Not written yet, or being written.
+    }
+    return ''
+}
+
 function Get-Verdict([string]$ReportPath, $ExitCode) {
     $codeText = Format-ExitCode $ExitCode
     if ($ExitCode -eq 2) {
@@ -137,11 +152,15 @@ function Invoke-GuiSmoke([string]$Name, [string]$Dir, [int]$AutoExitMs) {
     $reason = ''
     $process = $null
     $report = Join-Path $script:OutDir "$Name.txt"
+    # The application writes the name of the step it shows here.
+    $stepFile = Join-Path $script:OutDir "$Name.step"
     $stdout = Join-Path $script:OutDir "$Name.stdout.log"
     $stderr = Join-Path $script:OutDir "$Name.stderr.log"
     try {
         # A report left over from an earlier local run must not count.
-        if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report -Force }
+        foreach ($old in $report, $stepFile) {
+            if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+        }
         $arguments = @('--smoke', $Dir, '--report', $report, '--auto-exit-ms', "$AutoExitMs")
         $line = @($arguments | ForEach-Object { ConvertTo-Argument $_ }) -join ' '
         Write-Host "$script:exeName $line"
@@ -158,18 +177,41 @@ function Invoke-GuiSmoke([string]$Name, [string]$Dir, [int]$AutoExitMs) {
             Add-Note "${Name}: the process ended before its handle was opened, the exit code may be unknown"
         }
 
-        # Densely at first, then sparsely: the interesting steps of the small folder happen
-        # early, those of the large one late.
-        $shots = 0
+        # One screenshot of each step, once its dialog has faded in and its treemap is drawn.
+        # A step stays for at least 2.2 seconds.
+        $settleMs = 1400
+        $shown = ''
+        $since = 0
+        $number = 0
+        $taken = $true
+        $scanShots = 0
+        $nextScanShot = 1000
         while ($watch.ElapsedMilliseconds -lt $limitMs) {
-            $pause = 1000
-            if ($shots -ge 30) { $pause = 3000 }
-            if ($process.WaitForExit($pause)) { break }
-            if ($shots -lt 70) {
-                $shots++
-                $second = [int]$watch.Elapsed.TotalSeconds
-                Save-Screenshot (Join-Path $script:OutDir ('{0}-{1:000}s.png' -f $Name, $second))
+            if ($process.WaitForExit(150)) { break }
+            $now = $watch.ElapsedMilliseconds
+            $step = Read-Step $stepFile
+            if ($step -and $step -cne $shown) {
+                $shown = $step
+                $since = $now
+                $number++
+                $taken = $false
             }
+            if ($shown -ceq 'scan') {
+                # Partial results: the first ones early, later ones rarely.
+                if ($now -ge $nextScanShot -and $scanShots -lt 12) {
+                    $scanShots++
+                    $second = [int]($now / 1000)
+                    Save-Screenshot (Join-Path $script:OutDir ('{0}-{1:00}-scan-{2:000}s.png' -f $Name, $number, $second))
+                    $nextScanShot = $now + 1000 * $scanShots
+                }
+            }
+            elseif (-not $taken -and $now - $since -ge $settleMs) {
+                $taken = $true
+                Save-Screenshot (Join-Path $script:OutDir ('{0}-{1:00}-{2}.png' -f $Name, $number, $shown))
+            }
+        }
+        if (Test-Path -LiteralPath $stepFile) {
+            Remove-Item -LiteralPath $stepFile -Force -ErrorAction SilentlyContinue
         }
         if ($process.HasExited) {
             $process.WaitForExit()
@@ -253,8 +295,24 @@ try {
         foreach ($index in 1..300) {
             New-FixtureFile (Join-Path $many ('file-{0:000}.log' -f $index)) (1000 * $index)
         }
+        # Something for every kind of cleanup hint that a user folder can have.
+        $hints = @(
+            @('web\package.json', 300),
+            @('web\node_modules\left-pad\index.js', 700000),
+            @("$koreanName\node_modules\a-package-with-a-long-name\distribution\index.js", 90000),
+            @('crate\Cargo.toml', 200),
+            @('crate\target\debug\crate.exe', 1500000),
+            @('wsl\ext4.vhdx', 2500000),
+            @('.nuget\packages\library\1.0.0\library.dll', 400000),
+            @('AppData\Local\Temp\setup.tmp', 200000)
+        )
+        foreach ($hint in $hints) {
+            $path = Join-Path $fixture $hint[0]
+            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+            New-FixtureFile $path $hint[1]
+        }
         $before = Get-FolderState $fixture
-        Invoke-GuiSmoke 'smoke-fixture' $fixture 90000
+        Invoke-GuiSmoke 'smoke-fixture' $fixture 180000
         $unchanged = (Get-FolderState $fixture) -ceq $before
         $reason = 'the fixture is unchanged'
         $status = 'PASS'
@@ -271,9 +329,9 @@ try {
             })
     }
 
-    Invoke-GuiSmoke 'smoke-program-files' $LargeDir 240000
+    Invoke-GuiSmoke 'smoke-program-files' $LargeDir 420000
     # A whole drive goes through the MFT scanner and shows the space reconciliation.
-    Invoke-GuiSmoke 'smoke-drive' "$env:SystemDrive\" 240000
+    Invoke-GuiSmoke 'smoke-drive' "$env:SystemDrive\" 420000
 }
 finally {
     # Only the folder this run created is removed.

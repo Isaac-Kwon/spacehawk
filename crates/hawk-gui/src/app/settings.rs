@@ -17,8 +17,6 @@ use super::rows::{Sort, SortKey};
 const MAX_FILE: u64 = 64 * 1024;
 /// Most remembered targets.
 const MAX_TARGETS: usize = 8;
-/// Smallest and largest column width.
-const COLUMN_RANGE: std::ops::RangeInclusive<u16> = 40..=2000;
 /// Smallest and largest share of a panel.
 const SHARE_RANGE: std::ops::RangeInclusive<u16> = 100..=900;
 
@@ -86,54 +84,6 @@ impl Column {
             Self::Modified => SortKey::Modified,
         }
     }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Name => "column.name",
-            Self::Percent => "column.percent",
-            Self::Allocated => "column.allocated",
-            Self::Logical => "column.logical",
-            Self::Files => "column.files",
-            Self::Modified => "column.modified",
-        }
-    }
-
-    fn default_width(self) -> u16 {
-        match self {
-            Self::Name => 320,
-            Self::Percent => 140,
-            Self::Allocated | Self::Logical => 110,
-            Self::Files => 80,
-            Self::Modified => 140,
-        }
-    }
-}
-
-/// The widths of the tree's columns in device independent pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ColumnWidths([u16; Column::ALL.len()]);
-
-impl ColumnWidths {
-    /// The width of a column.
-    pub(crate) fn get(self, column: Column) -> u16 {
-        self.0
-            .get(column as usize)
-            .copied()
-            .unwrap_or(column.default_width())
-    }
-
-    /// Changes a width; unusable widths are moved into range.
-    pub(crate) fn set(&mut self, column: Column, width: u16) {
-        if let Some(slot) = self.0.get_mut(column as usize) {
-            *slot = width.clamp(*COLUMN_RANGE.start(), *COLUMN_RANGE.end());
-        }
-    }
-}
-
-impl Default for ColumnWidths {
-    fn default() -> Self {
-        Self(Column::ALL.map(Column::default_width))
-    }
 }
 
 /// How the window is divided, in thousandths.
@@ -166,6 +116,76 @@ impl Default for Panels {
     }
 }
 
+/// Where the window is, in physical pixels of the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowBounds {
+    /// Left edge.
+    pub(crate) x: i32,
+    /// Top edge.
+    pub(crate) y: i32,
+    /// Width while it is not maximized.
+    pub(crate) width: i32,
+    /// Height while it is not maximized.
+    pub(crate) height: i32,
+    /// Whether it fills the screen.
+    pub(crate) maximized: bool,
+}
+
+impl WindowBounds {
+    /// Before the user has moved the window: it fills the screen, because its size is not
+    /// known in advance and a window that sticks out of a small one is hard to use.
+    pub(crate) const FIRST: Self = Self {
+        x: 60,
+        y: 40,
+        width: 1280,
+        height: 800,
+        maximized: true,
+    };
+
+    /// The bounds, unless no screen could show them. Windows moves a window that is off all
+    /// screens back by itself.
+    pub(crate) fn checked(self) -> Option<Self> {
+        let size = 100..=30_000;
+        let place = -60_000..=60_000;
+        (size.contains(&self.width)
+            && size.contains(&self.height)
+            && place.contains(&self.x)
+            && place.contains(&self.y))
+        .then_some(self)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split(' ');
+        let mut number = || words.next()?.parse::<i32>().ok();
+        let (x, y, width, height) = (number()?, number()?, number()?, number()?);
+        let maximized = match words.next()? {
+            "maximized" => true,
+            "normal" => false,
+            _ => return None,
+        };
+        let bounds = Self {
+            x,
+            y,
+            width,
+            height,
+            maximized,
+        };
+        bounds.checked()
+    }
+
+    fn text(self) -> String {
+        let Self {
+            x,
+            y,
+            width,
+            height,
+            maximized,
+        } = self;
+        let state = if maximized { "maximized" } else { "normal" };
+        format!("{x} {y} {width} {height} {state}")
+    }
+}
+
 /// Everything remembered between runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -181,8 +201,8 @@ pub(crate) struct Settings {
     pub(crate) admin_notice: bool,
     /// How the window is divided.
     pub(crate) panels: Panels,
-    /// Widths of the tree's columns.
-    pub(crate) columns: ColumnWidths,
+    /// Where the window was; `None` before the first time.
+    pub(crate) window: Option<WindowBounds>,
     /// Order of the tree.
     pub(crate) sort: Sort,
     /// What was scanned last, newest first.
@@ -198,7 +218,7 @@ impl Default for Settings {
             show_unexplained: false,
             admin_notice: true,
             panels: Panels::default(),
-            columns: ColumnWidths::default(),
+            window: None,
             sort: Sort::default(),
             targets: Vec::new(),
         }
@@ -269,12 +289,8 @@ impl Settings {
                     self.targets.push(target);
                 }
             }
-            _ => {
-                let column = Column::ALL.into_iter().find(|column| column.key() == key);
-                if let (Some(column), Ok(width)) = (column, value.parse()) {
-                    self.columns.set(column, width);
-                }
-            }
+            "window" => self.window = WindowBounds::parse(value).or(self.window),
+            _ => {}
         }
         self.panels = self.panels.clamped();
     }
@@ -294,8 +310,8 @@ impl Settings {
             ("panel.tree_width", self.panels.tree_width.to_string()),
             ("panel.top_height", self.panels.top_height.to_string()),
         ];
-        for column in Column::ALL {
-            lines.push((column.key(), self.columns.get(column).to_string()));
+        if let Some(window) = self.window {
+            lines.push(("window", window.text()));
         }
         if let Some((_, name)) = SORT_KEYS.iter().find(|(key, _)| *key == self.sort.key) {
             let direction = if self.sort.descending {
@@ -381,7 +397,11 @@ mod tests {
             },
             ..Settings::default()
         };
-        settings.columns.set(Column::Files, 123);
+        settings.window = Some(WindowBounds {
+            x: -8,
+            maximized: false,
+            ..WindowBounds::FIRST
+        });
         for text in [r"C:\a=b", "C: D:"] {
             settings.remember_target(&ScanTarget::parse(text).expect(text));
         }
@@ -399,10 +419,10 @@ mod tests {
     fn nonsense_is_skipped() {
         let text = "\u{feff}language=tlh\r\ntheme=pink\nno equals sign\n=\nshow_free=maybe\n\
                     admin_notice = no \npanel.tree_width=9999\npanel.top_height=-3\n\
-                    column.name=1\ncolumn.files=abc\ncolumn.other=100\nsort=color\n\
+                    column.name=1\nwindow=1 2 3 4 normal\nwindow=1 2 300 400\nsort=color\n\
                     target=nowhere\ntarget=c:\ntarget=C:\\\nfuture.key=1\n";
         let settings = Settings::parse(text);
-        let mut expected = Settings {
+        let expected = Settings {
             admin_notice: false,
             panels: Panels {
                 tree_width: 900,
@@ -411,7 +431,6 @@ mod tests {
             targets: vec![ScanTarget::parse("C:").expect("a drive")],
             ..Settings::default()
         };
-        expected.columns.set(Column::Name, 40);
         assert_eq!(settings, expected);
         assert_eq!(Settings::parse(""), Settings::default());
     }

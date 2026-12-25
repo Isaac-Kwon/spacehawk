@@ -14,6 +14,8 @@ use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
 
+const HELP_HEIGHT: f64 = 84.0;
+
 const TABS: [(Tab, Text); 4] = [
     (Tab::Extensions, Text::Extensions),
     (Tab::LargeFiles, Text::LargeFiles),
@@ -76,9 +78,11 @@ fn hints(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
         .children((
             text(t(lang, Text::HintsHelp)),
             Border::new().grid_row(1).content(list),
-            text(help)
+            // Long explanations scroll, so that the list keeps its place.
+            ScrollViewer::new()
                 .grid_row(2)
-                .automation_live_setting(AutomationLiveSetting::Polite),
+                .max_height(HELP_HEIGHT)
+                .content(text(help).automation_live_setting(AutomationLiveSetting::Polite)),
         ))
         .into()
 }
@@ -93,7 +97,16 @@ fn usage(state: &AppState, context: &ViewContext<Root>) -> View {
     for part in &state.parts {
         sections.push(usage_of(lang, part));
     }
-    let toggle = |text, checked: bool| CheckBox::new().content(t(lang, text)).is_checked(checked);
+    let is_known = state
+        .parts
+        .iter()
+        .any(|part| matches!(part.reconciliation, Some(Ok(_))));
+    let toggle = |text, checked: bool| {
+        CheckBox::new()
+            .content(t(lang, text))
+            .is_checked(checked)
+            .is_enabled(is_known)
+    };
     sections.push(heading(t(lang, Text::Treemap)).into());
     sections.push(
         toggle(Text::ShowFreeSpace, state.show_free)
@@ -109,6 +122,9 @@ fn usage(state: &AppState, context: &ViewContext<Root>) -> View {
             }))
             .into(),
     );
+    if !is_known {
+        sections.push(small(t(lang, Text::TreemapSpaceHelp)).into());
+    }
     ScrollViewer::new()
         .content(
             StackPanel::new()

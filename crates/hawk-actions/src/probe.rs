@@ -31,7 +31,8 @@ use crate::report::Refusal;
 const INNER_NAME: &str = "probe.tmp";
 /// Test items up to this size are made without looking at the free space.
 const SMALL: u64 = 1024 * 1024;
-/// Free space that a large test item leaves alone.
+/// Free space that a large test item leaves alone, or half of it if there is less. A full
+/// drive is where deleting is needed most.
 const RESERVE: u64 = 1024 * 1024 * 1024;
 
 /// Recycles a test file (or a folder with a test file) of `size` bytes in `folder` and
@@ -45,7 +46,7 @@ pub(crate) fn probe(folder: &WinPath, is_dir: bool, size: u64) -> Result<usize, 
     if size > SMALL {
         let root = folder.drive.root();
         let (_, free) = winrt::volume_space(&root).map_err(|error| failed(error.to_string()))?;
-        if free.checked_sub(size).is_none_or(|left| left < RESERVE) {
+        if !has_room(free, size) {
             return Err(Refusal::NoRoomToTest { needed: size });
         }
     }
@@ -87,6 +88,11 @@ pub(crate) fn probe(folder: &WinPath, is_dir: bool, size: u64) -> Result<usize, 
         .parent()
         .ok_or_else(|| failed("the Recycle Bin folder is unknown".to_string()))?;
     Ok(name_to_wide(bin.as_os_str()).len())
+}
+
+fn has_room(free: u64, size: u64) -> bool {
+    free.checked_sub(size)
+        .is_some_and(|left| left >= RESERVE.min(free / 2))
 }
 
 /// A test item. Everything here touches only what it created.
@@ -222,6 +228,16 @@ mod tests {
             assert!(item.remove_from(&item.path));
             assert!(!item.path.exists());
         }
+    }
+
+    #[test]
+    fn a_large_test_item_leaves_free_space() {
+        assert!(has_room(3 * RESERVE, 2 * RESERVE));
+        assert!(!has_room(3 * RESERVE, 2 * RESERVE + 1));
+        // Little is free, but the item is small.
+        assert!(has_room(RESERVE / 2, RESERVE / 4));
+        assert!(!has_room(RESERVE / 2, RESERVE / 4 + 1));
+        assert!(!has_room(5, 6));
     }
 
     #[test]
