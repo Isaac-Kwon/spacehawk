@@ -247,7 +247,9 @@ pub(crate) mod tests {
             .expect("add");
         if info.is_dir && !info.is_link {
             for entry in list_dir(path).expect("list").entries {
-                add(tree, id, &path.join(&entry.name), &entry);
+                // The file itself, because listings can lag behind just after a change.
+                let path = path.join(&entry.name);
+                add(tree, id, &path, &stat(&path).expect("stat"));
             }
         }
         id

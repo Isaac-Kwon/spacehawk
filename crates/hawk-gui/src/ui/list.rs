@@ -42,6 +42,17 @@ const EXPANDER_QUIET: Duration = Duration::from_millis(700);
 /// Rows built so far, as evidence in the test mode that the lists show something.
 pub(crate) static ROWS_BUILT: AtomicU64 = AtomicU64::new(0);
 
+/// Numbers for `key_revision` and `generation` that no other list has used.
+///
+/// Changing the tab makes a new list, but `windows-reactor` 0.101.0 keeps the native control
+/// of the old one. With a number and a length it has seen there before, it takes the old keys
+/// for the new ones, and rows of the removed list come back. It then looks for the owner of
+/// such a row and panics.
+fn unused_number() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// What the user did in a list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ListEvent {
@@ -330,12 +341,13 @@ impl Component for RowList {
             })
         };
         let layout = input.layout(FIRST_WIDTH);
+        let (key_revision, generation) = (unused_number(), unused_number());
         Self {
-            source: build_source(input, &layout, 0, 0, &last_toggle),
+            source: build_source(input, &layout, key_revision, generation, &last_toggle),
             width: FIRST_WIDTH,
             layout,
-            key_revision: 0,
-            generation: 0,
+            key_revision,
+            generation,
             rows_seen: (input.revision, input.epoch, input.rows.count()),
             selected_key: input.selected_key(),
             reveal_seen: input.reveal,
@@ -353,9 +365,9 @@ impl Component for RowList {
         let (revision, epoch, count) = self.rows_seen;
         let new_count = input.rows.count();
         if revision != input.revision || epoch != input.epoch || count != new_count {
-            self.key_revision = self.key_revision.wrapping_add(1);
+            self.key_revision = unused_number();
             if epoch != input.epoch || count.abs_diff(new_count) >= MAX_GRANULAR_CHANGE {
-                self.generation = self.generation.wrapping_add(1);
+                self.generation = unused_number();
             }
             self.rows_seen = (input.revision, input.epoch, new_count);
         }
