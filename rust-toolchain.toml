@@ -1,0 +1,6 @@
+# Pinned so that local builds and CI use the same compiler, rustfmt and clippy.
+# windows-reactor / windows-canvas 0.101.0 require Rust 1.95 or later.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

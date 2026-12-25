@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/hawk-model",
+    "crates/hawk-scan",
+    "crates/hawk-treemap",
+    "crates/hawk-actions",
+    "crates/hawk-platform",
+    "crates/hawk-cli",
+    "crates/hawk-gui",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+repository = "https://github.com/Isaac-Kwon/spacehawk"
+
+# KICKOFF section 4: `unsafe` is banned in this repository, without exception.
+# Every crate must inherit this table (`[lints] workspace = true`) and also carry
+# `#![forbid(unsafe_code)]` at each crate root. `cargo run -p xtask -- enforce` checks both.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+# Internal crates.
+hawk-model = { path = "crates/hawk-model" }
+hawk-scan = { path = "crates/hawk-scan" }
+hawk-treemap = { path = "crates/hawk-treemap" }
+hawk-actions = { path = "crates/hawk-actions" }
+hawk-platform = { path = "crates/hawk-platform" }
+
+# External crates: the complete allowlist (KICKOFF section 4). All from microsoft/windows-rs,
+# all pinned with `=`, all upgraded together. Never enable a `Win32_*` feature.
+# `windows`: WinRT modules only, used only by hawk-platform. Default features are off so
+# that the proc-macro crates (and their non-Microsoft dependencies) are not pulled in.
+windows = { version = "=0.101.0", default-features = false, features = ["std"] }
+# Preview UI crates: used only by hawk-gui.
+windows-reactor = { version = "=0.101.0" }
+windows-canvas = { version = "=0.101.0", features = ["reactor"] }
+windows-text = { version = "=0.101.0" }

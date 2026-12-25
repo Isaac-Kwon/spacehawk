@@ -1,0 +1,22 @@
+[package]
+name = "hawk-gui"
+description = "spacehawk: the WinUI 3 application (windows, lists, treemap view)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "spacehawk"
+path = "src/main.rs"
+
+[dependencies]
+hawk-model = { workspace = true }
+hawk-treemap = { workspace = true }
+windows-reactor = { workspace = true }
+windows-canvas = { workspace = true }
+windows-text = { workspace = true }

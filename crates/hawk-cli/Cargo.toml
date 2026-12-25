@@ -1,0 +1,20 @@
+[package]
+name = "hawk-cli"
+description = "spacehawk: command-line scanning, export, benchmarking and feasibility checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hawk"
+path = "src/main.rs"
+
+[dependencies]
+hawk-model = { workspace = true }
+hawk-scan = { workspace = true }
+hawk-platform = { workspace = true }

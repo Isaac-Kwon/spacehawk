@@ -1,0 +1,5 @@
+# Keep line endings identical on every machine: rustfmt, hashes and CI diffs depend on it.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.img binary

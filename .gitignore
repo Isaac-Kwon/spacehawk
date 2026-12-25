@@ -1,0 +1,12 @@
+/target/
+**/*.rs.bk
+*.pdb
+# Editor and OS noise
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+# Local-only agent settings
+.claude/settings.local.json
+# Feasibility / benchmark output written by local runs
+/feasibility-out/
