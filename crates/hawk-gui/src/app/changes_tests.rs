@@ -412,7 +412,6 @@ fn rows(state: &AppState) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "needs the snapshot packages"]
 fn walks_through_the_changes() {
     let folder = TempFolder::new();
     save_in(&folder.0, &grown(9 * MIB, 100, 4 * MIB, 0), 7);
@@ -459,7 +458,6 @@ fn walks_through_the_changes() {
 }
 
 #[test]
-#[ignore = "needs the snapshot packages"]
 fn lists_the_snapshots_of_the_same_root_newest_first() {
     let folder = TempFolder::new();
     let old = save_in(&folder.0, &sample(ROOT), 10);
@@ -482,7 +480,6 @@ fn lists_the_snapshots_of_the_same_root_newest_first() {
 }
 
 #[test]
-#[ignore = "needs the snapshot packages"]
 fn saves_through_the_worker() {
     let folder = TempFolder::new();
     let effect = ChangesEffect::Save {

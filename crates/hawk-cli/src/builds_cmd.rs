@@ -83,7 +83,7 @@ fn describe(tree: &Tree, projects: &[Project], top: usize, report: &mut Report) 
             report.raw(&format!(
                 "{:>16}  {:<20}  {}",
                 human_bytes(tree.total_allocated(artifact.id)),
-                describe_kind(artifact.kind).0,
+                artifact.kind.to_string(),
                 printable(&relative(tree, project.root, artifact.id))
             ));
         }
@@ -94,8 +94,7 @@ fn describe(tree: &Tree, projects: &[Project], top: usize, report: &mut Report) 
         .map(|artifact| artifact.kind)
         .collect();
     for kind in kinds {
-        let (label, advice) = describe_kind(kind);
-        report.add("advice", format_args!("{label}: {advice}"));
+        report.add("advice", format_args!("{kind}: {}", kind.advice()));
     }
 }
 
@@ -111,40 +110,6 @@ fn relative(tree: &Tree, root: NodeId, id: NodeId) -> String {
         ".".to_string()
     } else {
         parts.join(MAIN_SEPARATOR_STR)
-    }
-}
-
-/// The name of a kind and how to remove such output.
-fn describe_kind(kind: ArtifactKind) -> (&'static str, &'static str) {
-    match kind {
-        ArtifactKind::RustTarget => (
-            "Rust target",
-            "run `cargo clean` in the project; the next build compiles everything again",
-        ),
-        ArtifactKind::NodeModules => (
-            "node_modules",
-            "can be deleted; `npm install` (or yarn, pnpm) downloads the packages again",
-        ),
-        ArtifactKind::DotnetBuild => (
-            ".NET bin/obj",
-            "can be deleted if bin holds only build output; `dotnet build` makes it again",
-        ),
-        ArtifactKind::CMakeBuild => (
-            "CMake build",
-            "can be deleted; configure and build again, with the same options as before",
-        ),
-        ArtifactKind::GradleBuild => (
-            "Gradle build",
-            "run `gradlew clean` in the project; the next build makes it again",
-        ),
-        ArtifactKind::PythonVenv => (
-            "Python venv",
-            "delete it only if the installed packages are written down, as in requirements.txt",
-        ),
-        ArtifactKind::PythonCache => (
-            "__pycache__",
-            "can be deleted; Python makes it again when the modules are next imported",
-        ),
     }
 }
 

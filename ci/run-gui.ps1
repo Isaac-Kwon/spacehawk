@@ -10,7 +10,8 @@
     here, on Program Files and on the system drive. In that mode the application fills the
     screen, scans the folder, walks through its pages and dialogs in English and Korean by
     itself, and closes. It shows the confirmation dialogs, but refuses every action that
-    deletes something or starts another program.
+    deletes something or starts another program. On CI, `hawk snapshot` first saves a snapshot
+    of the fixture into the folder of the application, for the changes tab.
 
     Reports (*.txt), logs (*.log), screenshots (*.png) and summary.md are written to the
     output folder. There is one screenshot of each step, named after its number and the name
@@ -275,6 +276,7 @@ $koreanName = -join [char[]]@(0xD55C, 0xAE00)
 
 $fixture = Join-Path $env:USERPROFILE ('spacehawk-gui-' + [Guid]::NewGuid().ToString('N'))
 $fixtureCreated = $false
+$snapshot = ''
 try {
     try {
         [void][System.IO.Directory]::CreateDirectory($fixture)
@@ -311,8 +313,31 @@ try {
             [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $path))
             New-FixtureFile $path $hint[1]
         }
+        [System.IO.File]::SetLastWriteTimeUtc((Join-Path $deep 'three.raw'), [DateTime]::UtcNow.AddYears(-3))
+        # A snapshot for the changes tab, and then some changes. It goes into the folder of the
+        # application, so only on a CI machine.
+        if ($onCi) {
+            $snapshots = Join-Path $env:LOCALAPPDATA 'spacehawk\snapshots'
+            [void][System.IO.Directory]::CreateDirectory($snapshots)
+            $snapshot = Join-Path $snapshots 'gui-check.hawksnap'
+            & (Join-Path $BinDir 'hawk.exe') snapshot $fixture --out $snapshot | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw "hawk snapshot ended with $LASTEXITCODE" }
+            [System.IO.File]::Delete((Join-Path $sub 'one.jpg'))
+            New-FixtureFile (Join-Path $sub 'new.jpg') (5 * 1024 * 1024)
+            New-FixtureFile (Join-Path $fixture 'notes.txt') 50000
+        }
         $before = Get-FolderState $fixture
-        Invoke-GuiSmoke 'smoke-fixture' $fixture 180000
+        Invoke-GuiSmoke 'smoke-fixture' $fixture 240000
+        if ($onCi) {
+            $lines = @(Read-Lines (Join-Path $OutDir 'smoke-fixture.txt'))
+            foreach ($wanted in '^old_files: ok, [1-9]', '^builds: ok, [1-9]', '^basket: ok, 3 ',
+                '^compare: ok, [1-9]', '^compare_folder: ok, [1-9]') {
+                $found = @($lines | Where-Object { $_ -cmatch $wanted }).Count -gt 0
+                [void]$results.Add([pscustomobject]@{
+                        Name = 'fixture-found'; Status = $(if ($found) { 'PASS' } else { 'FAIL' }); Reason = $wanted
+                    })
+            }
+        }
         $unchanged = (Get-FolderState $fixture) -ceq $before
         $reason = 'the fixture is unchanged'
         $status = 'PASS'
@@ -334,6 +359,7 @@ try {
     Invoke-GuiSmoke 'smoke-drive' "$env:SystemDrive\" 420000
 }
 finally {
+    if ($snapshot) { Remove-Item -LiteralPath $snapshot -ErrorAction SilentlyContinue }
     # Only the folder this run created is removed.
     if ($fixtureCreated) {
         try {

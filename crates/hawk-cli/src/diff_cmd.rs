@@ -439,7 +439,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the snapshot and diff packages"]
     fn finds_what_changed_in_a_real_folder() {
         const KIB: usize = 1 << 10;
         let scratch = Scratch::new("real");

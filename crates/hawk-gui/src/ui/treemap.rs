@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use hawk_model::{NodeId, NodeKind, Tree};
 use hawk_treemap::{AgeBand, ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
@@ -26,9 +26,7 @@ use windows_text::{TextFormat, TextLayout};
 
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::view::extension_name;
-
-/// 1970-01-01 in FILETIME ticks of 100 ns since 1601.
-const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+use crate::app::worker::filetime;
 
 /// What the user did in the treemap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,16 +98,6 @@ impl PictureKey {
 
 fn is_age(options: &MapOptions) -> bool {
     matches!(options.color, ColorBy::Age { .. })
-}
-
-/// The current time in FILETIME ticks.
-fn now_ticks() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| u64::try_from(since.as_nanos() / 100).ok())
-        .and_then(|ticks| ticks.checked_add(UNIX_EPOCH_TICKS))
-        .unwrap_or(0)
 }
 
 /// A finished picture with the tree it shows, whose node ids it uses.
@@ -550,9 +538,9 @@ fn legend(lang: Lang) -> Grid {
     for (column, band) in (1..).zip(AgeBand::ALL) {
         let text = match band {
             AgeBand::Month => Text::AgeMonth,
-            AgeBand::HalfYear => Text::AgeHalfYear,
-            AgeBand::Year => Text::AgeYear,
-            AgeBand::TwoYears => Text::AgeTwoYears,
+            AgeBand::HalfYear => Text::AgeUnderHalfYear,
+            AgeBand::Year => Text::AgeUnderYear,
+            AgeBand::TwoYears => Text::AgeUnderTwoYears,
             AgeBand::Older => Text::AgeOlder,
             AgeBand::Unknown => Text::AgeUnknown,
         };
@@ -797,7 +785,7 @@ impl TreemapView {
         let known = self.now.filter(|&(revision, _)| revision == input.revision);
         let (_, now) = *self
             .now
-            .insert(known.unwrap_or_else(|| (input.revision, now_ticks())));
+            .insert(known.unwrap_or_else(|| (input.revision, filetime(SystemTime::now()))));
         ColorBy::Age { now }
     }
 

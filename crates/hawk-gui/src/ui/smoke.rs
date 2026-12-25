@@ -20,12 +20,15 @@ use std::time::{Duration, Instant};
 
 use hawk_actions::How;
 use hawk_model::NodeId;
+use hawk_model::diff::DiffKind;
 
 use windows_reactor::WindowSize;
 
 use super::list::{ListEvent, ROWS_BUILT};
 use super::root::Message;
-use crate::app::changes::ChangesEffect;
+use crate::app::basket::BasketAction;
+use crate::app::changes::{ChangesAction, ChangesEffect};
+use crate::app::cleanup::{CleanupAction, CleanupView};
 use crate::app::i18n::Lang;
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
@@ -196,8 +199,16 @@ enum Step {
     LargeFiles,
     Filter,
     Hints,
+    OldFiles,
+    Builds,
+    Basket,
+    BasketConfirm,
+    Changes,
+    Compare,
+    CompareFolder,
     Usage,
     FreeSpace,
+    AgeColors,
     Highlight,
     ZoomIn,
     ZoomReset,
@@ -212,7 +223,7 @@ enum Step {
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 28] = [
+const STEPS: [(Step, Lang, &str); 42] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
@@ -220,8 +231,16 @@ const STEPS: [(Step, Lang, &str); 28] = [
     (Step::LargeFiles, Lang::En, "large_files"),
     (Step::Filter, Lang::En, "filter"),
     (Step::Hints, Lang::En, "hints"),
+    (Step::OldFiles, Lang::En, "old_files"),
+    (Step::Builds, Lang::En, "builds"),
+    (Step::Basket, Lang::En, "basket"),
+    (Step::BasketConfirm, Lang::En, "basket_confirm"),
+    (Step::Changes, Lang::En, "changes"),
+    (Step::Compare, Lang::En, "compare"),
+    (Step::CompareFolder, Lang::En, "compare_folder"),
     (Step::Usage, Lang::En, "usage"),
     (Step::FreeSpace, Lang::En, "free_space"),
+    (Step::AgeColors, Lang::En, "age_colors"),
     (Step::Highlight, Lang::En, "highlight"),
     (Step::ZoomIn, Lang::En, "zoom_in"),
     (Step::ZoomReset, Lang::En, "zoom_reset"),
@@ -234,6 +253,12 @@ const STEPS: [(Step, Lang, &str); 28] = [
     (Step::ConfirmPermanent, Lang::En, "confirm_permanent"),
     (Step::LargeFiles, Lang::Ko, "korean_large_files"),
     (Step::Hints, Lang::Ko, "korean_hints"),
+    (Step::OldFiles, Lang::Ko, "korean_old_files"),
+    (Step::Builds, Lang::Ko, "korean_builds"),
+    (Step::Basket, Lang::Ko, "korean_basket"),
+    (Step::Changes, Lang::Ko, "korean_changes"),
+    (Step::Compare, Lang::Ko, "korean_compare"),
+    (Step::AgeColors, Lang::Ko, "korean_age_colors"),
     (Step::Usage, Lang::Ko, "korean_usage"),
     (Step::Highlight, Lang::Ko, "korean_highlight"),
     (Step::ChooseTarget, Lang::Ko, "korean_choose_target"),
@@ -416,6 +441,54 @@ impl Smoke {
                 Action::SetFilter(FilterField::After, "yesterday".to_string()),
             ],
             Step::Hints => vec![Action::ShowTab(Tab::Hints)],
+            Step::OldFiles => vec![
+                Action::ShowTab(Tab::Hints),
+                Action::Cleanup(CleanupAction::Show(CleanupView::Old)),
+            ],
+            Step::Builds => vec![
+                Action::ShowTab(Tab::Hints),
+                Action::Cleanup(CleanupAction::Show(CleanupView::Builds)),
+            ],
+            Step::Basket => {
+                let mut actions = vec![Action::ShowTab(Tab::Basket)];
+                for &id in state.large_files.iter().take(3) {
+                    actions.push(Action::Select(id, Origin::Elsewhere));
+                    actions.push(Action::Basket(BasketAction::AddSelected));
+                }
+                actions
+            }
+            Step::BasketConfirm => {
+                self.may_plan = true;
+                vec![Action::Basket(BasketAction::Delete(How::Recycle))]
+            }
+            Step::Changes => vec![Action::ShowTab(Tab::Changes)],
+            // The harness may have put a snapshot in place; this mode saves none.
+            Step::Compare if state.changes.stored.is_empty() => Vec::new(),
+            Step::Compare => vec![
+                Action::ShowTab(Tab::Changes),
+                Action::Changes(ChangesAction::Compare(0)),
+            ],
+            Step::CompareFolder => {
+                self.before = 0;
+                let folder = state.changes.comparison.as_ref().and_then(|comparison| {
+                    comparison.rows.iter().position(|&id| {
+                        let entry = comparison.diff.entry(id);
+                        entry.is_some_and(|entry| entry.kind == DiffKind::Folder)
+                    })
+                });
+                // Going up and down again exchanges the rows of the list twice.
+                folder.map_or_else(Vec::new, |index| {
+                    self.before = 1;
+                    [
+                        ChangesAction::Enter(index),
+                        ChangesAction::Up,
+                        ChangesAction::Enter(index),
+                    ]
+                    .map(Action::Changes)
+                    .into()
+                })
+            }
+            Step::AgeColors => vec![Action::SetTreemapAge(true)],
             Step::Usage => vec![Action::ShowTab(Tab::Reconciliation)],
             Step::FreeSpace => vec![Action::SetShowFree(true), Action::SetShowUnexplained(true)],
             Step::Highlight => {
@@ -467,6 +540,10 @@ impl Smoke {
                     Action::SetShowUnexplained(false),
                 ]
             }
+            Step::Builds => vec![Action::Cleanup(CleanupAction::Show(CleanupView::Hints))],
+            Step::BasketConfirm => vec![Action::CloseDialog, Action::Basket(BasketAction::Clear)],
+            Step::CompareFolder => vec![Action::Changes(ChangesAction::CloseComparison)],
+            Step::AgeColors => vec![Action::SetTreemapAge(false)],
             Step::Highlight => vec![Action::HighlightExtension(None)],
             Step::Dark => vec![Action::SetTheme(Theme::System)],
             Step::ChooseTarget | Step::Settings | Step::ConfirmRecycle | Step::ConfirmPermanent => {
@@ -530,6 +607,50 @@ impl Smoke {
             Step::Hints => {
                 (state.tab == Tab::Hints).then(|| Ok(format!("{} groups", state.hints.len())))
             }
+            Step::OldFiles => {
+                let (cleanup, old) = (&state.cleanup, &state.cleanup.old);
+                (cleanup.view == CleanupView::Old && !cleanup.finding_old).then(|| {
+                    let count = old.entries.len();
+                    Ok(format!(
+                        "{count} listed, {} omitted, {} bytes",
+                        old.omitted, old.allocated
+                    ))
+                })
+            }
+            Step::Builds => {
+                let cleanup = &state.cleanup;
+                (cleanup.view == CleanupView::Builds && !cleanup.finding_projects)
+                    .then(|| Ok(format!("{} projects", cleanup.projects.len())))
+            }
+            Step::Basket => {
+                let (basket, files) = (&state.basket, state.large_files.len().min(3));
+                (state.tab == Tab::Basket && basket.items.len() == files)
+                    .then(|| Ok(format!("{files} items, {} bytes", basket.allocated)))
+            }
+            Step::Changes => (state.tab == Tab::Changes)
+                .then(|| Ok(format!("{} snapshots", state.changes.stored.len()))),
+            Step::Compare => {
+                let changes = &state.changes;
+                if changes.stored.is_empty() {
+                    return Some(Ok("no snapshots".to_string()));
+                }
+                let comparison = changes.comparison.as_ref()?;
+                let root = comparison.diff.entry(comparison.diff.root())?;
+                Some(Ok(format!(
+                    "{} rows, {} bytes",
+                    comparison.rows.len(),
+                    root.change()
+                )))
+            }
+            Step::CompareFolder => {
+                if self.before == 0 {
+                    return Some(Ok("no folder has changed".to_string()));
+                }
+                let comparison = state.changes.comparison.as_ref()?;
+                (comparison.folder != comparison.diff.root())
+                    .then(|| Ok(format!("{} rows", comparison.rows.len())))
+            }
+            Step::AgeColors => state.treemap_age.then(|| Ok("by age".to_string())),
             Step::Usage => (state.tab == Tab::Reconciliation)
                 .then(|| Ok(format!("{} parts", state.parts.len()))),
             Step::FreeSpace => (state.show_free && state.show_unexplained).then(|| {
@@ -555,12 +676,15 @@ impl Smoke {
             Step::Settings => {
                 matches!(state.dialog, Some(Dialog::Settings)).then(|| Ok("settings".to_string()))
             }
-            Step::ConfirmRecycle | Step::ConfirmPermanent => {
+            Step::ConfirmRecycle | Step::ConfirmPermanent | Step::BasketConfirm => {
                 if state.selected.is_none() {
                     return Some(Ok("nothing selected".to_string()));
                 }
                 match (step, &state.dialog) {
-                    (Step::ConfirmRecycle, Some(Dialog::ConfirmRecycle(request)))
+                    (
+                        Step::ConfirmRecycle | Step::BasketConfirm,
+                        Some(Dialog::ConfirmRecycle(request)),
+                    )
                     | (Step::ConfirmPermanent, Some(Dialog::ConfirmPermanent(request))) => {
                         let plan = &request.plan;
                         Some(Ok(format!(
