@@ -760,15 +760,19 @@ pub(super) fn without_deleted(
     current.map(Arc::new)
 }
 
-/// A file name with the date and time, which are in UTC.
-fn suggest_export(folder: Option<PathBuf>, format: ExportFormat, now: SystemTime) -> String {
-    let ticks = now
-        .duration_since(UNIX_EPOCH)
+/// A time in FILETIME ticks, or 0 if it is before 1970.
+pub(crate) fn filetime(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|since| u64::try_from(since.as_nanos() / 100).ok())
-        .and_then(|ticks| ticks.checked_add(UNIX_EPOCH_TICKS));
+        .and_then(|ticks| ticks.checked_add(UNIX_EPOCH_TICKS))
+        .unwrap_or(0)
+}
+
+/// A file name with the date and time, which are in UTC.
+fn suggest_export(folder: Option<PathBuf>, format: ExportFormat, now: SystemTime) -> String {
     // `2025-01-31 09:30 UTC` becomes `20250131-0930`.
-    let time: String = filetime_utc(ticks.unwrap_or(0))
+    let time: String = filetime_utc(filetime(now))
         .chars()
         .filter_map(|c| match c {
             '0'..='9' => Some(c),

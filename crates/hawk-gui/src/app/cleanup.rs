@@ -1,12 +1,15 @@
 //! What may be worth cleaning up: hints, old files and build output.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use hawk_model::Tree;
-use hawk_model::age::OldEntries;
-use hawk_model::artifacts::Project;
+use hawk_model::age::{OldEntries, TICKS_PER_DAY, old_entries};
+use hawk_model::artifacts::{ArtifactKind, Project, find_projects};
 
+use super::i18n::Text;
 use super::state::{Action, AppState, Effect, Latest};
+use super::worker::filetime;
 
 /// Most entries in the list of old files.
 pub(crate) const OLD_LIMIT: usize = 1000;
@@ -40,6 +43,33 @@ impl OldAge {
             Self::TwoYears => 730,
         }
     }
+
+    /// What was last modified before this time (FILETIME ticks) is old enough.
+    fn cutoff(self, now: u64) -> u64 {
+        now.saturating_sub(self.days().saturating_mul(TICKS_PER_DAY))
+    }
+}
+
+/// The name of an age in the menu.
+pub(crate) fn age_title(age: OldAge) -> Text {
+    match age {
+        OldAge::HalfYear => Text::AgeHalfYear,
+        OldAge::Year => Text::AgeYear,
+        OldAge::TwoYears => Text::AgeTwoYears,
+    }
+}
+
+/// The name of a kind of build output and how to make it again.
+pub(crate) fn artifact_texts(kind: ArtifactKind) -> (Text, Text) {
+    match kind {
+        ArtifactKind::RustTarget => (Text::BuildRust, Text::BuildRustAdvice),
+        ArtifactKind::NodeModules => (Text::BuildNode, Text::BuildNodeAdvice),
+        ArtifactKind::DotnetBuild => (Text::BuildDotnet, Text::BuildDotnetAdvice),
+        ArtifactKind::CMakeBuild => (Text::BuildCMake, Text::BuildCMakeAdvice),
+        ArtifactKind::GradleBuild => (Text::BuildGradle, Text::BuildGradleAdvice),
+        ArtifactKind::PythonVenv => (Text::BuildVenv, Text::BuildVenvAdvice),
+        ArtifactKind::PythonCache => (Text::BuildPycache, Text::BuildPycacheAdvice),
+    }
 }
 
 /// The lists next to the hints, which [`AppState::hints`] holds.
@@ -51,6 +81,12 @@ pub(crate) struct Cleanup {
     /// Projects with build output, largest first.
     pub(crate) projects: Arc<Vec<Project>>,
     pub(crate) requests: Latest,
+    /// The old files are being looked for; `old` may still be the list for another age.
+    pub(crate) finding_old: bool,
+    /// The build output is being looked for.
+    pub(crate) finding_projects: bool,
+    /// The tree the lists are about. A partial tree is not searched.
+    searched: Option<u64>,
 }
 
 pub(crate) enum CleanupAction {
@@ -85,19 +121,103 @@ impl AppState {
     pub(crate) fn cleanup_action(&mut self, action: CleanupAction) -> Vec<Effect> {
         match action {
             CleanupAction::Show(view) => self.cleanup.view = view,
-            CleanupAction::SetAge(age) => self.cleanup.age = age,
-            CleanupAction::OldFound { .. } | CleanupAction::ProjectsFound { .. } => {}
+            CleanupAction::SetAge(age) => {
+                if self.cleanup.age != age {
+                    self.cleanup.age = age;
+                    return self.find_old().into_iter().collect();
+                }
+            }
+            CleanupAction::OldFound {
+                latest,
+                tree_revision,
+                old,
+            } => {
+                if latest.is_current() && tree_revision == self.tree_revision {
+                    self.cleanup.old = old;
+                    self.cleanup.finding_old = false;
+                }
+            }
+            CleanupAction::ProjectsFound {
+                tree_revision,
+                projects,
+            } => {
+                if tree_revision == self.tree_revision {
+                    self.cleanup.projects = projects;
+                    self.cleanup.finding_projects = false;
+                }
+            }
         }
         Vec::new()
     }
 
     /// Called when `tree` was cleared or replaced by a finished one (not by a partial one).
     pub(crate) fn cleanup_tree_changed(&mut self) -> Vec<Effect> {
-        Vec::new()
+        let tree_revision = self.tree_revision;
+        let tree = self.tree.clone();
+        let cleanup = &mut self.cleanup;
+        cleanup.old = Arc::default();
+        cleanup.projects = Arc::default();
+        cleanup.finding_old = false;
+        cleanup.finding_projects = tree.is_some();
+        cleanup.searched = tree.is_some().then_some(tree_revision);
+        // Searches of the old tree need not start any more.
+        cleanup.requests.next();
+
+        let projects = tree.map(|tree| {
+            Effect::Cleanup(CleanupEffect::FindProjects {
+                tree_revision,
+                tree,
+            })
+        });
+        self.find_old().into_iter().chain(projects).collect()
+    }
+
+    /// Looks for old files, if the tree is a finished one.
+    fn find_old(&mut self) -> Option<Effect> {
+        let tree = self.tree.clone()?;
+        if self.cleanup.searched != Some(self.tree_revision) {
+            return None;
+        }
+        self.cleanup.finding_old = true;
+        Some(Effect::Cleanup(CleanupEffect::FindOld {
+            latest: self.cleanup.requests.next(),
+            tree_revision: self.tree_revision,
+            tree,
+            age: self.cleanup.age,
+        }))
     }
 }
 
 /// Carries out an effect on a worker thread.
 pub(crate) fn perform(effect: CleanupEffect, send: &dyn Fn(Action)) {
-    let _ = (effect, send);
+    let found = match effect {
+        CleanupEffect::FindOld {
+            latest,
+            tree_revision,
+            tree,
+            age,
+        } => {
+            if !latest.is_current() {
+                return;
+            }
+            let cutoff = age.cutoff(filetime(SystemTime::now()));
+            CleanupAction::OldFound {
+                latest,
+                tree_revision,
+                old: Arc::new(old_entries(&tree, cutoff, OLD_LIMIT)),
+            }
+        }
+        CleanupEffect::FindProjects {
+            tree_revision,
+            tree,
+        } => CleanupAction::ProjectsFound {
+            tree_revision,
+            projects: Arc::new(find_projects(&tree)),
+        },
+    };
+    send(Action::Cleanup(found));
 }
+
+#[cfg(test)]
+#[path = "cleanup_tests.rs"]
+mod tests;

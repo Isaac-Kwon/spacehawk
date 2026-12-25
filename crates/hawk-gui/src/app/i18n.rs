@@ -363,6 +363,37 @@ texts! {
     BasketAdded: "바구니에 담았습니다. 항목 {0}개, 디스크 할당 크기 {1}", "Added to the basket. Items: {0}, {1} on disk";
     BasketHasIt: "이미 바구니에 담긴 항목입니다.", "This is already in the basket.";
     BasketFull: "바구니에는 항목을 {0}개까지만 담을 수 있습니다.", "The basket holds at most {0} items.";
+    // app-cleanup: old files and build output
+    ViewHints: "힌트", "Hints";
+    ViewOld: "오래된 파일", "Old files";
+    ViewBuilds: "빌드 결과", "Build output";
+    Searching: "찾는 중...", "Searching...";
+    AgeHalfYear: "6개월 이상", "6 months or more";
+    AgeYear: "1년 이상", "1 year or more";
+    AgeTwoYears: "2년 이상", "2 years or more";
+    OldHelp: "오랫동안 수정되지 않은 파일과 폴더입니다. 수정일은 마지막으로 사용한 날짜가 아닙니다. 설치된 프로그램의 파일은 예전 날짜를 그대로 유지하는 경우가 많으니 필요 없는지 확인한 다음 삭제하세요.",
+        "Files and folders that were not modified for a long time. The modification date is not the date of last use, and installers often keep old dates. Check that you no longer need an item before deleting it.";
+    NoOld: "이 기간 동안 수정되지 않은 파일이 없습니다.", "Nothing has been left unmodified for this long.";
+    OldOmitted: "이 밖에 {0}개가 더 있습니다.", "{0} more not listed";
+    ColumnNewest: "마지막 수정일(UTC)", "Last modified (UTC)";
+    BuildsHelp: "프로젝트에서 다시 만들 수 있는 파일입니다. 다시 만드는 데 시간이 걸리고 네트워크 연결이 필요할 수 있습니다. 아직 사용하는 프로그램이 들어 있지 않은지 먼저 확인하세요.",
+        "Files that can be made again from the project. This takes time and may need a network connection. Check first for programs in them that you still need.";
+    NoBuilds: "빌드 결과가 없습니다.", "No build output was found.";
+    SourceModified: "소스 마지막 수정: {0}", "source last changed {0}";
+    BuildRust: "Rust 빌드 결과(target)", "Rust build output (target)";
+    BuildRustAdvice: "cargo clean으로 지울 수 있으며 다음 빌드 때 다시 만들어집니다.", "\"cargo clean\" removes it, and the next build makes it again.";
+    BuildNode: "Node.js 패키지(node_modules)", "Node.js packages (node_modules)";
+    BuildNodeAdvice: "npm install 또는 프로젝트에서 쓰는 패키지 관리자로 다시 설치할 수 있습니다.", "\"npm install\", or the package manager that the project uses, installs them again.";
+    BuildDotnet: ".NET 빌드 결과(bin, obj)", ".NET build output (bin, obj)";
+    BuildDotnetAdvice: "dotnet build로 다시 만들 수 있습니다. bin 폴더에 직접 넣은 파일이 없는지 확인하세요.", "\"dotnet build\" makes it again. Check that you put no files of your own into bin.";
+    BuildCMake: "CMake 빌드 폴더", "CMake build folder";
+    BuildCMakeAdvice: "CMake 구성과 빌드를 다시 실행하면 만들어집니다. 직접 지정한 구성 옵션은 사라지니 적어 두세요.", "Configure and build again to make it. Options that you chose when configuring are lost, so note them first.";
+    BuildGradle: "Gradle 빌드 결과", "Gradle build output";
+    BuildGradleAdvice: "gradlew clean으로 지울 수 있으며 다음 빌드 때 다시 만들어집니다.", "\"gradlew clean\" removes it, and the next build makes it again.";
+    BuildVenv: "Python 가상 환경", "Python virtual environment";
+    BuildVenvAdvice: "가상 환경을 새로 만들고 requirements.txt로 패키지를 다시 설치하세요. 이런 목록 파일이 없으면 설치된 패키지를 먼저 적어 두세요.", "Create it again and install the packages from requirements.txt. Without such a file, note the installed packages first.";
+    BuildPycache: "Python 캐시(__pycache__)", "Python cache (__pycache__)";
+    BuildPycacheAdvice: "Python이 필요할 때 자동으로 다시 만듭니다.", "Python makes it again when needed.";
 }
 
 /// The text in the given language.

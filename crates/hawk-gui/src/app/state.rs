@@ -2150,7 +2150,12 @@ impl AppState {
                 self.rows.abandon_loading();
                 Text::InternalError
             }
-            Work::Lists | Work::Plan | Work::Shell => Text::InternalError,
+            Work::Lists => {
+                self.cleanup.finding_old = false;
+                self.cleanup.finding_projects = false;
+                Text::InternalError
+            }
+            Work::Plan | Work::Shell => Text::InternalError,
             Work::Snapshots => {
                 self.changes.saving = false;
                 self.changes.comparing = false;
