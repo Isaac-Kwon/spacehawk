@@ -4,11 +4,12 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use hawk_model::category::category_stats;
+use hawk_model::category::{Category, CategoryStat, category_stats};
+use hawk_model::json::Json;
 use hawk_model::{ExtensionStat, Tree};
 
 use crate::args::{self, Method};
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -45,13 +46,15 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 /// Runs `hawk types` and returns the exit code.
 pub fn run(arguments: &Args, json: bool) -> ExitCode {
     if json {
-        return json_out::finish("types", Err("--json is not written yet".to_string()));
+        return json_out::run_scan("types", &arguments.path, arguments.method, None, |result| {
+            Ok(json_fields(&Totals::of(&result.tree)))
+        });
     }
     let mut report = Report::new("types");
     let verdict = match scan_cmd::scan(&arguments.path, arguments.method, None) {
         Ok(result) => {
             describe_scan(&result, &mut report);
-            describe(&result.tree, &mut report);
+            describe(&Totals::of(&result.tree), &mut report);
             Verdict::Pass
         }
         Err(reason) => {
@@ -62,22 +65,91 @@ pub fn run(arguments: &Args, json: bool) -> ExitCode {
     crate::finish(&report, &verdict, None)
 }
 
-fn describe(tree: &Tree, report: &mut Report) {
-    let extensions = tree.extension_stats();
-    let kinds = category_stats(&extensions);
-    let sum = |of: fn(&ExtensionStat) -> u64| {
-        let values = extensions.iter().map(of);
-        values.fold(0, u64::saturating_add)
-    };
-    let whole = sum(|stat| stat.allocated);
-    report.add("files", sum(|stat| stat.files));
+/// What the files of a tree add up to.
+struct Totals {
+    files: u64,
+    allocated: u64,
+    extensions: Vec<ExtensionStat>,
+    kinds: Vec<CategoryStat>,
+}
+
+impl Totals {
+    fn of(tree: &Tree) -> Self {
+        let extensions = tree.extension_stats();
+        let sum = |of: fn(&ExtensionStat) -> u64| {
+            let values = extensions.iter().map(of);
+            values.fold(0, u64::saturating_add)
+        };
+        Self {
+            files: sum(|stat| stat.files),
+            allocated: sum(|stat| stat.allocated),
+            kinds: category_stats(&extensions),
+            extensions,
+        }
+    }
+}
+
+fn json_fields(totals: &Totals) -> Fields {
+    let kinds = totals.kinds.iter().map(|kind| {
+        let positions = kind.extensions.iter();
+        let stats = positions.filter_map(|&position| totals.extensions.get(position));
+        Json::object([
+            ("kind", kind_name(kind.category).into()),
+            ("title", kind.category.to_string().into()),
+            ("allocated", kind.allocated.into()),
+            ("logical", kind.logical.into()),
+            ("files", kind.files.into()),
+            ("extensions", Json::array(stats.map(extension_json))),
+        ])
+    });
+    json_out::fields([
+        ("files", totals.files.into()),
+        ("files_allocated", totals.allocated.into()),
+        ("kinds", Json::array(kinds)),
+    ])
+}
+
+/// The totals of an extension, which is empty for files without one.
+pub(crate) fn extension_json(stat: &ExtensionStat) -> Json {
+    Json::object([
+        ("extension", stat.extension.as_str().into()),
+        ("allocated", stat.allocated.into()),
+        ("logical", stat.logical.into()),
+        ("files", stat.files.into()),
+    ])
+}
+
+/// The name of a kind in JSON. It stays when the displayed text changes.
+fn kind_name(category: Category) -> &'static str {
+    match category {
+        Category::Videos => "videos",
+        Category::Pictures => "pictures",
+        Category::Audio => "audio",
+        Category::Documents => "documents",
+        Category::Archives => "archives",
+        Category::DiskImages => "disk_images",
+        Category::Programs => "programs",
+        Category::Development => "development",
+        Category::Data => "data",
+        Category::Temporary => "temporary",
+        Category::Other => "other",
+        Category::NoExtension => "no_extension",
+    }
+}
+
+fn describe(totals: &Totals, report: &mut Report) {
+    let Totals {
+        extensions, kinds, ..
+    } = totals;
+    let whole = totals.allocated;
+    report.add("files", totals.files);
     report.add_bytes("files_allocated", whole);
     report.add("kinds", kinds.len());
     if kinds.is_empty() {
         return;
     }
     report.raw(&row("allocated", "share", "files", "kind"));
-    for kind in &kinds {
+    for kind in kinds {
         // Precision loss does not matter for one decimal place.
         let share = 100.0 * kind.allocated as f64 / whole.max(1) as f64;
         report.raw(&row(
@@ -143,7 +215,7 @@ mod tests {
         }
     }
 
-    fn describe_files(files: &[(&str, u64)]) -> String {
+    fn totals(files: &[(&str, u64)]) -> Totals {
         let mut tree = Tree::new(&names::wide("root"));
         for &(name, size) in files {
             let node = NewNode {
@@ -158,8 +230,12 @@ mod tests {
             };
             tree.add_child(tree.root(), &node).expect("add");
         }
+        Totals::of(&tree)
+    }
+
+    fn describe_files(files: &[(&str, u64)]) -> String {
         let mut report = Report::new("types");
-        describe(&tree, &mut report);
+        describe(&totals(files), &mut report);
         report.render(&Verdict::Pass)
     }
 
@@ -198,5 +274,33 @@ mod tests {
         let text = describe_files(&names.map(|name| (name, 1024)));
         assert!(text.contains("    2 more\nRESULT"), "{text}");
         assert!(describe_files(&[]).ends_with("kinds: 0\nRESULT: PASS\n"));
+    }
+
+    #[test]
+    fn json_has_every_extension() {
+        let names = ["a.mp4", "a.mkv", "a.avi", "a.mov", "a.wmv", "a.flv"];
+        let json = Json::Object(json_fields(&totals(&names.map(|name| (name, 1024)))));
+        assert_eq!(json.get("files"), Some(&6_u32.into()));
+        assert_eq!(json.get("files_allocated"), Some(&6144_u32.into()));
+        let Some(Json::Array(kinds)) = json.get("kinds") else {
+            panic!("no array: {json}");
+        };
+        let Some(Json::Array(extensions)) = kinds[0].get("extensions") else {
+            panic!("no array: {json}");
+        };
+        assert_eq!(extensions.len(), names.len());
+
+        let json = Json::Object(json_fields(&totals(&[("a.MP3", 2048), ("b", 1)])));
+        assert_eq!(
+            json.get("kinds").map(Json::to_string).as_deref(),
+            Some(
+                "[{\"kind\":\"audio\",\"title\":\"music and audio\",\"allocated\":2048,\
+                 \"logical\":2048,\"files\":1,\"extensions\":[{\"extension\":\"mp3\",\
+                 \"allocated\":2048,\"logical\":2048,\"files\":1}]},\
+                 {\"kind\":\"no_extension\",\"title\":\"no extension\",\"allocated\":1,\
+                 \"logical\":1,\"files\":1,\"extensions\":[{\"extension\":\"\",\
+                 \"allocated\":1,\"logical\":1,\"files\":1}]}]"
+            )
+        );
     }
 }
