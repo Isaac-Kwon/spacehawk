@@ -1,0 +1,9 @@
+# Link the C runtime statically on the shipping target, so that spacehawk.exe and hawk.exe
+# do not need the Visual C++ Redistributable (vcruntime140.dll). KICKOFF section 1: the
+# deliverable is a single exe. Together with /DEPENDENTLOADFLAG:0x800 (set by the build
+# scripts of hawk-gui and hawk-cli) every statically imported DLL is a Windows system DLL
+# loaded from System32 only. CI verifies both with `cargo run -p xtask -- pe-info`.
+#
+# Note: Cargo ignores this table when the RUSTFLAGS environment variable is set.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
