@@ -4,6 +4,7 @@
 
 mod args;
 mod bench;
+mod bench_treemap;
 mod check_sizes;
 mod compare;
 mod export_cmd;
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
         Ok(Command::Export(arguments)) => export_cmd::run(&arguments),
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
+        Ok(Command::BenchTreemap(arguments)) => bench_treemap::run(&arguments),
         Err(message) => {
             let _ = write!(io::stderr(), "hawk: {message}\n\n{}", args::USAGE);
             ExitCode::from(2)

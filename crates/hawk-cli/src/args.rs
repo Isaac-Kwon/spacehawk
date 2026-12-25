@@ -15,6 +15,7 @@ usage:
   hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
   hawk hints <PATH>
   hawk bench synthetic [--files <N>] [--seed <S>]
+  hawk bench treemap [--files <N>] [--seed <S>] [--width <PX>] [--height <PX>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
   hawk feasibility volume-props <DRIVE> [--report <path>]
   hawk feasibility recycle [--dir <dir>] [--report <path>]
@@ -38,6 +39,10 @@ pub const DEFAULT_SAMPLE: usize = 2000;
 pub const DEFAULT_BENCH_FILES: u32 = 1_000_000;
 /// Seed of `bench synthetic` when `--seed` is not given.
 pub const DEFAULT_SEED: u64 = 1;
+/// Files and picture size of `bench treemap` (KICKOFF milestone M3, a 4K screen).
+pub const DEFAULT_TREEMAP_FILES: u32 = 2_000_000;
+pub const DEFAULT_TREEMAP_SIZE: (u32, u32) = (3840, 2160);
+const MAX_TREEMAP_SIDE: u32 = 16_384;
 const MAX_THREADS: usize = 256;
 const MAX_BENCH_FILES: u32 = 20_000_000;
 
@@ -82,6 +87,15 @@ pub struct ExportArgs {
     pub force: bool,
 }
 
+/// The arguments of `hawk bench treemap`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreemapArgs {
+    pub files: u32,
+    pub seed: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// One of the feasibility checks with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
@@ -117,6 +131,7 @@ pub enum Command {
         files: u32,
         seed: u64,
     },
+    BenchTreemap(TreemapArgs),
     Feasibility {
         check: Check,
         report: Option<PathBuf>,
@@ -143,6 +158,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "export" => export(rest),
         [name, rest @ ..] if name == "hints" => hints(rest),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
+        [group, name, rest @ ..] if group == "bench" && name == "treemap" => bench_treemap(rest),
         [] => Err("missing command".to_string()),
         _ => Err("unknown command".to_string()),
     }
@@ -345,6 +361,33 @@ fn bench(arguments: &[OsString]) -> Result<Command, String> {
         files: files.unwrap_or(DEFAULT_BENCH_FILES),
         seed: seed.unwrap_or(DEFAULT_SEED),
     })
+}
+
+fn bench_treemap(arguments: &[OsString]) -> Result<Command, String> {
+    let mut files = None;
+    let mut seed = None;
+    let mut width = None;
+    let mut height = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--files" && files.is_none() {
+            files = Some(number(&mut rest, "--files", 1, MAX_BENCH_FILES)?);
+        } else if argument == "--seed" && seed.is_none() {
+            seed = Some(number(&mut rest, "--seed", 0, u64::MAX)?);
+        } else if argument == "--width" && width.is_none() {
+            width = Some(number(&mut rest, "--width", 1, MAX_TREEMAP_SIDE)?);
+        } else if argument == "--height" && height.is_none() {
+            height = Some(number(&mut rest, "--height", 1, MAX_TREEMAP_SIDE)?);
+        } else {
+            return Err(format!("unexpected argument: {}", argument.display()));
+        }
+    }
+    Ok(Command::BenchTreemap(TreemapArgs {
+        files: files.unwrap_or(DEFAULT_TREEMAP_FILES),
+        seed: seed.unwrap_or(DEFAULT_SEED),
+        width: width.unwrap_or(DEFAULT_TREEMAP_SIZE.0),
+        height: height.unwrap_or(DEFAULT_TREEMAP_SIZE.1),
+    }))
 }
 
 /// Takes `argument` as the one `<PATH>`. A bare drive such as `C:` means its root, not the
@@ -564,6 +607,37 @@ mod tests {
         ];
         for line in bad {
             assert!(parse_line(line).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_bench_treemap() {
+        let expected = |files, seed, width, height| {
+            Ok(Command::BenchTreemap(TreemapArgs {
+                files,
+                seed,
+                width,
+                height,
+            }))
+        };
+        assert_eq!(
+            parse_line(&["bench", "treemap"]),
+            expected(DEFAULT_TREEMAP_FILES, DEFAULT_SEED, 3840, 2160)
+        );
+        assert_eq!(
+            parse_line(&[
+                "bench", "treemap", "--height", "20", "--files", "7", "--width", "10", "--seed",
+                "3"
+            ]),
+            expected(7, 3, 10, 20)
+        );
+        for line in [
+            ["bench", "treemap", "--width", "0"],
+            ["bench", "treemap", "--height", "16385"],
+            ["bench", "treemap", "--files", "0"],
+            ["bench", "treemap", "--depth", "1"],
+        ] {
+            assert!(parse_line(&line).is_err(), "{line:?}");
         }
     }
 

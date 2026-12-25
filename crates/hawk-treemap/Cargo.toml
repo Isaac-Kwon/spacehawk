@@ -11,3 +11,4 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+hawk-model = { workspace = true }

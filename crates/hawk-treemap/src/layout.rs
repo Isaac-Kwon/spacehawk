@@ -15,6 +15,14 @@ pub struct Rect {
     pub h: f32,
 }
 
+impl Rect {
+    /// Whether the point is inside. Left and top edges belong to the rectangle, right and
+    /// bottom edges do not.
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
 /// The tree that is laid out.
 pub trait TreeSource {
     /// Handle of one node.
@@ -60,6 +68,8 @@ impl Default for LayoutOptions {
 pub struct Item<Id> {
     /// The node shown. For a merged cell this is the largest of the merged siblings.
     pub id: Id,
+    /// The size shown; for a merged cell the sum of the merged siblings.
+    pub size: u64,
     /// Where the cell is.
     pub rect: Rect,
     /// Distance from the root.
@@ -69,6 +79,8 @@ pub struct Item<Id> {
     pub leaf: bool,
     /// How many siblings were merged into this cell, 0 = none.
     pub merged: u32,
+    /// Index of the item that contains this one; the root names itself.
+    pub parent: u32,
 }
 
 /// A rectangle given by its edges, in `f64` so that rounding errors stay small.
@@ -130,6 +142,20 @@ pub fn layout<S: TreeSource>(
     bounds: Rect,
     options: &LayoutOptions,
 ) -> Vec<Item<S::Id>> {
+    layout_until(source, root, bounds, options, &|| false).unwrap_or_default()
+}
+
+/// Items handled between two looks at the cancel flag.
+const CANCEL_STEP: usize = 256;
+
+/// Like [`layout`], but gives up with `None` soon after `cancelled` returns true.
+pub fn layout_until<S: TreeSource>(
+    source: &S,
+    root: S::Id,
+    bounds: Rect,
+    options: &LayoutOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<Item<S::Id>>> {
     let mut items = Vec::new();
     let finite = [
         bounds.x,
@@ -142,14 +168,16 @@ pub fn layout<S: TreeSource>(
     .iter()
     .all(|v| v.is_finite());
     if !finite || bounds.w <= 0.0 || bounds.h <= 0.0 || source.size(root) == 0 {
-        return items;
+        return Some(items);
     }
     items.push(Item {
         id: root,
+        size: source.size(root),
         rect: bounds,
         depth: 0,
         leaf: true,
         merged: 0,
+        parent: 0,
     });
 
     let min_side = non_negative(options.min_side);
@@ -162,6 +190,9 @@ pub fn layout<S: TreeSource>(
     while let Some(&item) = items.get(next) {
         let index = next;
         next += 1;
+        if index.is_multiple_of(CANCEL_STEP) && cancelled() {
+            return None;
+        }
         if item.merged != 0 || u32::from(item.depth) >= options.max_depth || source.is_leaf(item.id)
         {
             continue;
@@ -199,9 +230,11 @@ pub fn layout<S: TreeSource>(
         if let Some(parent) = items.get_mut(index) {
             parent.leaf = false;
         }
-        squarify(&entries, scale, area, depth, &mut items);
+        // There is about one item per pixel at most, so the index always fits.
+        let parent = u32::try_from(index).unwrap_or(u32::MAX);
+        squarify(&entries, scale, area, (depth, parent), &mut items);
     }
-    items
+    Some(items)
 }
 
 /// Replaces the entries that are smaller than `min_area` by one entry, if there are at
@@ -238,7 +271,7 @@ fn squarify<Id: Copy>(
     entries: &[Entry<Id>],
     scale: f64,
     mut free: Edges,
-    depth: u16,
+    (depth, parent): (u16, u32),
     items: &mut Vec<Item<Id>>,
 ) {
     let mut rest = entries;
@@ -307,10 +340,12 @@ fn squarify<Id: Copy>(
             };
             items.push(Item {
                 id: entry.id,
+                size: entry.size,
                 rect: cell.to_rect(),
                 depth,
                 leaf: true,
                 merged: entry.merged,
+                parent,
             });
             from = to;
         }
@@ -323,16 +358,13 @@ fn squarify<Id: Copy>(
     }
 }
 
-/// Index of the deepest item that contains the point. Left and top edges belong to a cell,
-/// right and bottom edges do not.
+/// Index of the deepest item that contains the point. Looks at every item; use
+/// [`HitIndex`](crate::HitIndex) for repeated tests.
 pub fn hit_test<Id: Copy>(items: &[Item<Id>], x: f32, y: f32) -> Option<usize> {
     items
         .iter()
         .enumerate()
-        .filter(|(_, item)| {
-            let r = item.rect;
-            (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y)
-        })
+        .filter(|(_, item)| item.rect.contains(x, y))
         .max_by_key(|(_, item)| item.depth)
         .map(|(index, _)| index)
 }
