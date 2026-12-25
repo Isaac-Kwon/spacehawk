@@ -4,8 +4,36 @@ Standing instructions for coding sessions on spacehawk, a Windows disk space ana
 Rust. `KICKOFF.md` is the full brief; read it before non-trivial work. If this file and
 KICKOFF.md disagree, KICKOFF.md wins.
 
-Milestone status: **M0 is complete** (skeleton and feasibility checks; results in
-`docs/feasibility.md`). M1 has not started. Do not start a milestone without the owner.
+Milestone status: **M0 is complete** (results in `docs/feasibility.md`). **M1 is in progress**:
+see "Handoff" directly below.
+
+## Handoff (2026-12-25, moved from the VS Code session to a cloud session)
+
+State of `main` when work moved:
+
+- Written and reviewed by parallel agents, but **never compiled**: `hawk-model` (tree arena,
+  filters, extension statistics, synthetic trees), `hawk-platform::fs` (directory listing),
+  `winrt::volume_file_system`, `launch::make_junction`, the `hawk-scan` walker (`source`,
+  `estimate`, `walker`, `scan`), the `hawk` commands `scan`, `check-sizes` and
+  `bench synthetic`, `ci/run-m1.ps1` with the CI job `m1`, and early work for later
+  milestones: `hawk-treemap` (M3 layout and rendering) and the NTFS file-record parser in
+  `hawk-scan/src/ntfs` (M4).
+- The cross-crate integration check was interrupted. Expect compile, clippy and test failures
+  in the first CI run.
+
+Next steps:
+
+1. Read the CI run of the handoff commit (`gh run list`, `gh run view <id> --log-failed`) and
+   fix until every job is green. Never weaken a test or a rule to get there.
+2. Download the artifact `m1-results`, check `hawk check-sizes` and the timed scan, and write
+   the M1 results into `docs/`.
+3. Continue with M2 to M6 (KICKOFF section 11).
+
+Decisions taken for the owner (told to the owner, not objected to; the owner may change them):
+
+- M2 lists: `ItemsRepeater` with our own selection and keyboard navigation.
+- M5 deletion in the application data folders: "Move to Recycle Bin" is refused there; a
+  folder is tested with a file of our own before deleting; every deletion is verified.
 
 ## Working agreements (from the owner)
 
@@ -22,8 +50,11 @@ Milestone status: **M0 is complete** (skeleton and feasibility checks; results i
 - **Never add a dependency and never install anything without asking first.**
 - **Ask the owner** for any run that needs administrator rights or reads the real `C:`
   volume on their machine.
-- **Stop after each milestone** and report: what works; how it was checked, with actual
-  output; which problems remain; the next step; what was not tested.
+- **Do not stop between milestones.** On 2026-12-25 the owner replaced KICKOFF's "stop after
+  each milestone" with: go on to the end, as fast and as parallel as possible. After each
+  milestone report briefly (what works; how it was checked, with actual output; which
+  problems remain; what was not tested) and continue. Run independent work in parallel
+  agents. This file wins over KICKOFF.md on this one point.
 
 ## Hard rules (KICKOFF section 2)
 
