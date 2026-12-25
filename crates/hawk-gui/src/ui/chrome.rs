@@ -6,7 +6,7 @@ use windows_reactor::*;
 
 use super::root::{Message, Root, Ui};
 use crate::app::basket::BasketAction;
-use crate::app::i18n::{Text, t};
+use crate::app::i18n::{Text, fill, t};
 use crate::app::state::{Action, AppState, ExportFormat, FilterField, ScanPhase, SimpleDialog};
 use crate::app::view::{notice_text, selection_text, status_text, usage_summary};
 
@@ -148,11 +148,16 @@ pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext
 }
 
 pub(crate) fn extension_menu(state: &AppState, context: &ViewContext<Root>) -> Menu {
-    let highlighted = state.extension_highlight.is_some();
-    Menu::new(
-        [Command::ClearHighlight.item(state, highlighted)],
-        context.callback(Message::Menu),
-    )
+    let clear = Command::ClearHighlight;
+    let item = match &state.highlight {
+        Some(highlight) => {
+            let name = highlight.name(state.lang);
+            let label = fill(state.lang, Text::ClearHighlightOf, &[&name]);
+            MenuItem::item(clear.facts().0, label)
+        }
+        None => clear.item(state, false),
+    };
+    Menu::new([item], context.callback(Message::Menu))
 }
 
 fn more_menu(state: &AppState, context: &ViewContext<Root>) -> Menu {

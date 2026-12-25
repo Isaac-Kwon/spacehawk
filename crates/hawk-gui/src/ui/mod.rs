@@ -15,3 +15,4 @@ pub(crate) mod root;
 pub(crate) mod smoke;
 mod split;
 mod treemap;
+mod types;

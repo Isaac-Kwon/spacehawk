@@ -21,9 +21,11 @@ use super::pages;
 use super::smoke::{self, Smoke, Verdict};
 use super::split::{DragStep, Edge, Split, splitter};
 use super::treemap::TreemapEvent;
+use super::types::{TypesMessage, TypesSource};
 use crate::app::i18n::{Lang, Text, t};
 use crate::app::settings::{self, Settings, Theme, WindowBounds};
 use crate::app::state::{Action, AppState, Dialog, Effect, FilterField, Origin, SimpleDialog};
+use crate::app::types::Highlight;
 use crate::app::worker;
 
 /// Shown in the title bar. The icon of the program (see `build.rs`) is made from it.
@@ -62,6 +64,7 @@ pub(crate) enum Message {
     Hints(ListEvent),
     Basket(BasketMessage),
     Cleanup(CleanupMessage),
+    Types(TypesMessage),
     Changes(ChangesMessage),
     Map(TreemapEvent),
     MapKey(ListKey),
@@ -94,6 +97,7 @@ pub(crate) struct Ui {
     pub(crate) sources: Sources,
     pub(crate) basket: BasketSource,
     pub(crate) cleanup: CleanupSource,
+    pub(crate) types: TypesSource,
     pub(crate) changes: ChangesSource,
     pub(crate) split: Split,
     pub(crate) dark: bool,
@@ -133,6 +137,7 @@ impl Root {
         self.ui.sources.refresh(&self.state);
         self.ui.basket.refresh(&self.state);
         self.ui.cleanup.refresh(&self.state);
+        self.ui.types.refresh(&self.state);
         self.ui.changes.refresh(&self.state);
     }
 
@@ -278,9 +283,12 @@ impl Root {
             ListEvent::Select(index) => Some(index),
             // The other keys act on an entry, and this list has none.
             ListEvent::Key(ListKey::Move(key), page) => {
-                let highlight = self.state.extension_highlight.as_ref();
-                let current = highlight
-                    .and_then(|marked| stats.iter().position(|stat| stat.extension == *marked));
+                let current = match &self.state.highlight {
+                    Some(Highlight::Extension(marked)) => {
+                        stats.iter().position(|stat| stat.extension == *marked)
+                    }
+                    Some(Highlight::Kind(_)) | None => None,
+                };
                 moved(key, current, stats.len(), page)
             }
             _ => None,
@@ -425,6 +433,7 @@ impl Component for Root {
                 sources: Sources::new(),
                 basket: BasketSource::new(),
                 cleanup: CleanupSource::new(),
+                types: TypesSource::new(),
                 changes: ChangesSource::new(),
                 split,
                 dark: false,
@@ -461,6 +470,7 @@ impl Component for Root {
             Message::Hints(event) => self.hint_event(event, context),
             Message::Basket(message) => self.basket_event(message, context),
             Message::Cleanup(message) => self.cleanup_event(message, context),
+            Message::Types(message) => self.types_event(message, context),
             Message::Changes(message) => self.changes_event(message, context),
             Message::Map(event) => self.map_event(event, context),
             Message::MapKey(key) => self.key(key, context),
@@ -613,7 +623,7 @@ impl Component for Root {
             ))
             .content_dialog(dialogs::dialog(state, ui, context));
         let sender = context.sender();
-        let highlighted = state.extension_highlight.is_some();
+        let highlighted = state.highlight.is_some();
         let keys = RoutedCallback::new(move |info: KeyEventInfo| {
             if is_refresh(&info) {
                 return sender.send(Message::Act(Action::RefreshAll));

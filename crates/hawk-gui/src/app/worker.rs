@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hawk_actions::{ConfirmedPlan, How, Outcome, Target};
+use hawk_model::category::category_stats;
 use hawk_model::export::{ExportOptions, write_csv, write_json};
 use hawk_model::format::filetime_utc;
 use hawk_model::hints::find_hints;
@@ -494,9 +495,11 @@ fn is_drive_root(path: &Path) -> bool {
 }
 
 fn derive_lists(tree: &Tree, filter: &Filter) -> Derived {
+    let extensions = tree.extension_stats();
     Derived {
         large_files: Arc::new(tree.largest_files(LARGE_FILE_LIMIT, filter)),
-        extensions: Arc::new(tree.extension_stats()),
+        kinds: Arc::new(category_stats(&extensions)),
+        extensions: Arc::new(extensions),
     }
 }
 

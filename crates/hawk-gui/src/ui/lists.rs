@@ -15,11 +15,13 @@ use windows_reactor::{Callback, Color, Menu, ViewContext};
 use super::chrome::{entry_menu, extension_menu};
 use super::list::{CellContent, Column, ListEvent, ListInput, RowContent, Rows};
 use super::root::{Message, Root};
+use super::types::group_row;
 use crate::app::columns::{NameRoom, Room};
 use crate::app::i18n::{self, Lang, Text, t};
 use crate::app::rows::Row;
 use crate::app::settings;
 use crate::app::state::AppState;
+use crate::app::types::Highlight;
 use crate::app::view::{
     EntryCells, accessible_header, column_title, entry_cells, extension_cells, hint_summary,
     hint_texts, marks_signs, marks_text, sorted_column, status_text,
@@ -298,19 +300,15 @@ impl Rows for ExtensionSource {
         let Some(stat) = self.stats.get(index) else {
             return blank();
         };
-        let cells = extension_cells(self.lang, stat, self.whole);
-        RowContent {
-            swatch: Some(swatch(&stat.extension)),
-            text: cells.name,
-            cells: vec![
-                CellContent::Share(cells.share, cells.percent),
-                CellContent::Text(cells.allocated),
-                CellContent::Text(cells.logical),
-                CellContent::Text(cells.files),
-            ],
-            description: cells.accessible,
-            ..blank()
-        }
+        extension_row(self.lang, stat, self.whole)
+    }
+}
+
+/// The row of an extension in a tree of which `whole` is the allocated size.
+pub(super) fn extension_row(lang: Lang, stat: &ExtensionStat, whole: u64) -> RowContent {
+    RowContent {
+        swatch: Some(swatch(&stat.extension)),
+        ..group_row(extension_cells(lang, stat, whole))
     }
 }
 
@@ -522,10 +520,10 @@ impl Sources {
 
     pub(crate) fn extensions(&self, state: &AppState, context: &ViewContext<Root>) -> ListInput {
         let lang = state.lang;
-        let marked = state
-            .extension_highlight
-            .clone()
-            .or_else(|| state.selected_extension());
+        let marked = match &state.highlight {
+            Some(Highlight::Extension(extension)) => Some(extension.clone()),
+            Some(Highlight::Kind(_)) | None => state.selected_extension(),
+        };
         let parts = Parts {
             name: Text::Extensions,
             empty: String::new(),

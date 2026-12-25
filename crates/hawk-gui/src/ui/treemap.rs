@@ -34,7 +34,7 @@ use windows_text::{TextFormat, TextLayout};
 use super::blocks::{self, Captions};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::rows::is_ancestor;
-use crate::app::view::extension_name;
+use crate::app::types::Highlight;
 use crate::app::worker::filetime;
 
 /// What the user did in the treemap.
@@ -46,7 +46,7 @@ pub(crate) enum TreemapEvent {
     /// The node under the pointer changed.
     Hover(Option<NodeId>),
     ZoomOut,
-    /// No extension is to be highlighted any more.
+    /// Nothing is to be highlighted any more.
     ClearHighlight,
     /// A right click; comes before the context menu opens.
     Menu(NodeId),
@@ -68,8 +68,7 @@ pub(crate) struct TreemapInput {
     pub(crate) revision: u64,
     pub(crate) zoom: NodeId,
     pub(crate) selected: Option<NodeId>,
-    /// An extension in the form of `ExtensionStat::extension`.
-    pub(crate) highlight: Option<String>,
+    pub(crate) highlight: Option<Highlight>,
     /// Bytes for the free space tile. Extra tiles are shown only at the root of the tree.
     pub(crate) free: Option<u64>,
     pub(crate) unexplained: Option<u64>,
@@ -152,34 +151,41 @@ impl Picture {
     }
 }
 
-/// The overlay that dims everything but one extension.
+/// The overlay that dims everything but the highlighted files.
 pub(crate) struct Veil {
     picture: Arc<Picture>,
-    extension: String,
+    highlight: Highlight,
     pixels: Vec<u8>,
 }
 
 impl Veil {
-    fn new(picture: &Arc<Picture>, extension: &str, cancelled: &dyn Fn() -> bool) -> Option<Self> {
-        let pixels = picture.map.highlight(&picture.tree, extension, cancelled)?;
+    fn new(
+        picture: &Arc<Picture>,
+        highlight: &Highlight,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Self> {
+        let wanted = |extension: &str| highlight.contains(extension);
+        let pixels = picture
+            .map
+            .highlight_where(&picture.tree, &wanted, cancelled)?;
         Some(Self {
             picture: Arc::clone(picture),
-            extension: extension.to_owned(),
+            highlight: highlight.clone(),
             pixels,
         })
     }
 
-    fn is_for(&self, picture: &Arc<Picture>, extension: &str) -> bool {
-        Arc::ptr_eq(&self.picture, picture) && self.extension == extension
+    fn is_for(&self, picture: &Arc<Picture>, highlight: &Highlight) -> bool {
+        Arc::ptr_eq(&self.picture, picture) && self.highlight == *highlight
     }
 }
 
-/// Computes a picture and, if an extension is highlighted, its overlay in one go, so that
+/// Computes a picture and, if something is highlighted, its overlay in one go, so that
 /// the highlight does not flicker when the size changes.
 fn compute(
     tree: Arc<Tree>,
     key: PictureKey,
-    highlight: Option<&str>,
+    highlight: Option<&Highlight>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<(Arc<Picture>, Option<Arc<Veil>>)> {
     let map = Treemap::build(&tree, key.options.clone(), cancelled)?;
@@ -191,7 +197,7 @@ fn compute(
         pixels,
     });
     let veil = match highlight {
-        Some(extension) => Some(Arc::new(Veil::new(&picture, extension, cancelled)?)),
+        Some(highlight) => Some(Arc::new(Veil::new(&picture, highlight, cancelled)?)),
         None => None,
     };
     Some((picture, veil))
@@ -709,8 +715,8 @@ pub(crate) struct TreemapView {
     /// frame on every render of this component.
     map: View,
     drawing: Option<(PictureKey, ComponentTask)>,
-    /// Which overlay is being computed: for which picture and extension.
-    veiling: Option<(Arc<Picture>, String, ComponentTask)>,
+    /// Which overlay is being computed: for which picture and highlight.
+    veiling: Option<(Arc<Picture>, Highlight, ComponentTask)>,
     failure: Option<String>,
     /// The time that ages are seen from, with the revision of the tree it was taken for. A
     /// time that moved on with every render would redraw the picture without end.
@@ -833,8 +839,8 @@ impl Component for TreemapView {
         );
         // Says in words what the dimmed map means, and offers the way back.
         let highlight: View = match &input.highlight {
-            Some(extension) => {
-                let name = extension_name(lang, extension);
+            Some(highlight) => {
+                let name = highlight.name(lang);
                 Button::new()
                     .grid_column(3)
                     .content(fill(lang, Text::ClearHighlightOf, &[&name]))
@@ -982,7 +988,7 @@ impl TreemapView {
         let highlight = input.highlight.clone();
         let running = key.clone();
         let task = context.spawn_background(move |token| {
-            TreemapMessage::Drawn(compute(tree, key, highlight.as_deref(), &|| {
+            TreemapMessage::Drawn(compute(tree, key, highlight.as_ref(), &|| {
                 token.is_cancelled()
             }))
         });
@@ -992,16 +998,16 @@ impl TreemapView {
     fn refresh_veil(&mut self, input: &TreemapInput, context: &ComponentContext<Self>) {
         let picture = self.shared.borrow().picture.clone();
         let wanted = picture.zip(input.highlight.clone());
-        if let Some((for_picture, for_extension, task)) = &self.veiling {
-            if wanted.as_ref().is_some_and(|(picture, extension)| {
-                Arc::ptr_eq(picture, for_picture) && extension == for_extension
+        if let Some((for_picture, for_highlight, task)) = &self.veiling {
+            if wanted.as_ref().is_some_and(|(picture, highlight)| {
+                Arc::ptr_eq(picture, for_picture) && highlight == for_highlight
             }) {
                 return;
             }
             task.cancel();
             self.veiling = None;
         }
-        let Some((picture, extension)) = wanted else {
+        let Some((picture, highlight)) = wanted else {
             self.shared.borrow_mut().set_veil(None);
             return;
         };
@@ -1010,19 +1016,19 @@ impl TreemapView {
             .borrow()
             .veil
             .as_ref()
-            .is_some_and(|veil| veil.is_for(&picture, &extension));
+            .is_some_and(|veil| veil.is_for(&picture, &highlight));
         if done {
             return;
         }
         let task = {
             let picture = Arc::clone(&picture);
-            let extension = extension.clone();
+            let highlight = highlight.clone();
             context.spawn_background(move |token| {
-                let veil = Veil::new(&picture, &extension, &|| token.is_cancelled());
+                let veil = Veil::new(&picture, &highlight, &|| token.is_cancelled());
                 TreemapMessage::Veiled(veil.map(Arc::new))
             })
         };
-        self.veiling = Some((picture, extension, task));
+        self.veiling = Some((picture, highlight, task));
     }
 }
 

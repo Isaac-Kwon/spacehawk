@@ -403,7 +403,7 @@ try {
             $lines = @(Read-Lines (Join-Path $OutDir 'smoke-fixture.txt'))
             foreach ($wanted in '^old_files: ok, [1-9]', '^builds: ok, [1-9]', '^basket: ok, 3 ',
                 '^click_block: ok, 1 split', '^click_title: ok, merged',
-                '^compare: ok, [1-9]', '^compare_folder: ok, [1-9]') {
+                '^kinds: ok, [1-9]', '^compare: ok, [1-9]', '^compare_folder: ok, [1-9]') {
                 $found = @($lines | Where-Object { $_ -cmatch $wanted }).Count -gt 0
                 [void]$results.Add([pscustomobject]@{
                         Name = 'fixture-found'; Status = $(if ($found) { 'PASS' } else { 'FAIL' }); Reason = $wanted

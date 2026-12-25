@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use hawk_actions::{ConfirmedPlan, How, Outcome, Plan, Refusal};
+use hawk_model::category::CategoryStat;
 use hawk_model::hints::HintGroup;
 use hawk_model::{ExtensionStat, Filter, NodeFlags, NodeId, NodeKind, Tree};
 use hawk_platform::DriveLetter;
@@ -30,6 +31,7 @@ use super::rows::{
     is_ancestor,
 };
 use super::settings::{Panels, Settings, Theme, WindowBounds};
+use super::types::{Highlight, Types, TypesAction};
 
 /// How many files the list of large files holds.
 pub(crate) const LARGE_FILE_LIMIT: usize = 1000;
@@ -207,6 +209,8 @@ pub(crate) struct Derived {
     pub(crate) large_files: Arc<Vec<NodeId>>,
     /// Totals per extension, largest first.
     pub(crate) extensions: Arc<Vec<ExtensionStat>>,
+    /// Totals per kind of file, made from `extensions`.
+    pub(crate) kinds: Arc<Vec<CategoryStat>>,
 }
 
 /// Which field of the filter an edit belongs to.
@@ -562,6 +566,8 @@ pub(crate) enum Action {
     Basket(BasketAction),
     /// About old files and build output.
     Cleanup(CleanupAction),
+    /// About kinds of files.
+    Types(TypesAction),
     /// About snapshots.
     Changes(ChangesAction),
     /// Colours the treemap by age instead of extension.
@@ -915,8 +921,8 @@ pub(crate) struct AppState {
     pub(crate) selected: Option<NodeId>,
     /// The entry under the pointer in the treemap.
     pub(crate) hovered: Option<NodeId>,
-    /// The highlighted extension in lower case; empty for files without one.
-    pub(crate) extension_highlight: Option<String>,
+    /// The extension or kind of files that the treemap highlights.
+    pub(crate) highlight: Option<Highlight>,
     /// The folder the treemap shows.
     pub(crate) zoom: NodeId,
     /// The filter fields as typed.
@@ -929,6 +935,8 @@ pub(crate) struct AppState {
     pub(crate) large_files: Arc<Vec<NodeId>>,
     /// Totals per extension, largest first.
     pub(crate) extensions: Arc<Vec<ExtensionStat>>,
+    /// The extensions grouped into kinds of files.
+    pub(crate) types: Types,
     /// The sizes on disk have changed since the used space was read.
     pub(crate) reconciliation_stale: bool,
     /// Whether the treemap shows free space.
@@ -999,13 +1007,14 @@ impl AppState {
             rows: TreeRows::default(),
             selected: None,
             hovered: None,
-            extension_highlight: None,
+            highlight: None,
             zoom: NodeId(0),
             filter_input: FilterInput::default(),
             filter: Filter::default(),
             filter_errors: Vec::new(),
             large_files: Arc::default(),
             extensions: Arc::default(),
+            types: Types::default(),
             reconciliation_stale: false,
             hints: Arc::default(),
             basket: Basket::default(),
@@ -1059,7 +1068,7 @@ impl AppState {
             Action::Key(key, page) => self.key(key, page),
             Action::SortBy(key) => self.sort_by(key),
             Action::HighlightExtension(extension) => {
-                self.extension_highlight = extension.map(|text| text.to_lowercase());
+                self.highlight = extension.map(|text| Highlight::Extension(text.to_lowercase()));
                 Vec::new()
             }
             Action::ZoomIn(id) => {
@@ -1095,6 +1104,7 @@ impl AppState {
             }
             Action::Basket(action) => self.basket_action(action),
             Action::Cleanup(action) => self.cleanup_action(action),
+            Action::Types(action) => self.types_action(action),
             Action::Changes(action) => self.changes_action(action),
             Action::SetTreemapAge(show) => {
                 self.treemap_age = show;
@@ -1579,11 +1589,12 @@ impl AppState {
         self.rows.replace_with(TreeRows::empty(sort));
         self.selected = None;
         self.hovered = None;
-        self.extension_highlight = None;
+        self.highlight = None;
         self.zoom = NodeId(0);
         self.open_blocks = Arc::default();
         self.large_files = Arc::default();
         self.extensions = Arc::default();
+        self.types_tree_changed(Arc::default());
         self.hints = Arc::default();
         self.reconciliation_stale = false;
         self.scroll_to = None;
@@ -1784,6 +1795,7 @@ impl AppState {
         self.hovered = None;
         self.large_files = derived.large_files;
         self.extensions = derived.extensions;
+        self.types_tree_changed(derived.kinds);
         self.basket_tree_changed();
         // A plan made from the old tree would name the wrong entries.
         if matches!(

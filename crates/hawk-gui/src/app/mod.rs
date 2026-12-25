@@ -16,5 +16,6 @@ pub(crate) mod settings;
 pub(crate) mod state;
 #[cfg(test)]
 mod test_support;
+pub(crate) mod types;
 pub(crate) mod view;
 pub(crate) mod worker;
