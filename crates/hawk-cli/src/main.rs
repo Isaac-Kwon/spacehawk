@@ -17,6 +17,7 @@ mod reconcile_cmd;
 mod report;
 mod scan_cmd;
 mod snapshot_cmd;
+mod types_cmd;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
         Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),
+        Ok(Command::Types(arguments)) => types_cmd::run(&arguments),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
         Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
