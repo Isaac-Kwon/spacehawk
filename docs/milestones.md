@@ -105,8 +105,8 @@ Added in 0.1.3.
 
 - The output is written when the scan is complete, and `scan --json` cannot be combined with
   `--report`.
-- Windows PowerShell 5.1 completes an option only after both hyphens; after one it does not ask
-  the script.
+- Windows PowerShell 5.1 completes an option only after its first letter, as in `--j`; after the
+  hyphens alone it does not ask the script.
 - `files` and `folders` of `scan` leave out links; those of an entry count them.
 
 ## Known limits
