@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 //! The file tree of a scan, its totals, filters, extension statistics, cleanup hints,
-//! export, old data, build output, empty folders, and snapshots with their comparison.
+//! export, search, old data, build output, empty folders, and snapshots with their
+//! comparison.
 //!
 //! Everything here is platform independent. Both scanners build a [`Tree`] by
 //! appending children; the totals of every folder are always up to date, so partial
@@ -17,6 +18,7 @@ mod filter;
 pub mod format;
 pub mod hints;
 pub mod names;
+pub mod search;
 pub mod snapshot;
 pub mod synth;
 mod tree;

@@ -13,6 +13,7 @@ mod list;
 mod lists;
 mod pages;
 pub(crate) mod root;
+mod search;
 pub(crate) mod smoke;
 mod split;
 mod treemap;

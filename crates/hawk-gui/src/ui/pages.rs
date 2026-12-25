@@ -10,7 +10,7 @@ use super::keys::ListKey;
 use super::list::RowList;
 use super::root::{Message, Root, Ui};
 use super::treemap::{TreemapInput, TreemapView};
-use super::{basket, changes, cleanup};
+use super::{basket, changes, cleanup, search};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
@@ -21,9 +21,10 @@ pub(super) const NOTE_HEIGHT: f64 = 40.0;
 /// A list keeps at least this height, which is a few rows.
 pub(super) const LEAST_LIST: f64 = 80.0;
 
-const TABS: [(Tab, Text); 6] = [
+const TABS: [(Tab, Text); 7] = [
     (Tab::Extensions, Text::Extensions),
     (Tab::LargeFiles, Text::LargeFiles),
+    (Tab::Search, Text::SearchTab),
     (Tab::Hints, Text::CleanupTab),
     (Tab::Basket, Text::Basket),
     (Tab::Changes, Text::Changes),
@@ -62,6 +63,7 @@ pub(crate) fn tabs(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Gr
             component::<RowList>("extensions", ui.sources.extensions(state, context)).into()
         }
         Tab::LargeFiles => component::<RowList>("files", ui.sources.files(state, context)).into(),
+        Tab::Search => search::page(state, ui, context),
         Tab::Hints => cleanup::page(state, ui, context),
         Tab::Basket => basket::page(state, ui, context),
         Tab::Changes => changes::page(state, ui, context),

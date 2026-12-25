@@ -29,6 +29,7 @@ use super::rows::{
     Block, BlockRequest, CarriedView, Key, Move, Reveal, SortKey, TreeRows, ViewSnapshot,
     is_ancestor,
 };
+use super::search::{Search, SearchAction, SearchEffect};
 use super::settings::{Panels, Settings, Theme, WindowBounds};
 
 /// How many files the list of large files holds.
@@ -314,6 +315,8 @@ pub(crate) enum Tab {
     Extensions,
     /// The largest files.
     LargeFiles,
+    /// Files and folders by name or path.
+    Search,
     /// Cleanup hints, old files, build output and empty folders.
     Hints,
     /// Entries collected for deletion.
@@ -562,6 +565,8 @@ pub(crate) enum Action {
     Basket(BasketAction),
     /// About old files and build output.
     Cleanup(CleanupAction),
+    /// About the search.
+    Search(SearchAction),
     /// About snapshots.
     Changes(ChangesAction),
     /// Colours the treemap by age instead of extension.
@@ -809,6 +814,8 @@ pub(crate) enum Effect {
     },
     /// Finds old files and build output.
     Cleanup(CleanupEffect),
+    /// Searches all files and folders.
+    Search(SearchEffect),
     /// Lists, saves or compares snapshots.
     Changes(ChangesEffect),
     /// Collects what a deletion would do, without touching the disk.
@@ -941,6 +948,8 @@ pub(crate) struct AppState {
     pub(crate) basket: Basket,
     /// Old files and build output.
     pub(crate) cleanup: Cleanup,
+    /// The search over all files and folders.
+    pub(crate) search: Search,
     /// Snapshots and what has changed.
     pub(crate) changes: Changes,
     /// Whether the treemap shows ages instead of extensions.
@@ -1010,6 +1019,7 @@ impl AppState {
             hints: Arc::default(),
             basket: Basket::default(),
             cleanup: Cleanup::default(),
+            search: Search::default(),
             changes: Changes::default(),
             tab: Tab::Extensions,
             dialog: None,
@@ -1095,6 +1105,7 @@ impl AppState {
             }
             Action::Basket(action) => self.basket_action(action),
             Action::Cleanup(action) => self.cleanup_action(action),
+            Action::Search(action) => self.search_action(action),
             Action::Changes(action) => self.changes_action(action),
             Action::SetTreemapAge(show) => {
                 self.treemap_age = show;
@@ -1590,6 +1601,7 @@ impl AppState {
         self.basket_tree_changed();
         // Without a tree there is nothing to look for.
         self.cleanup_tree_changed();
+        self.search_tree_changed();
         self.changes_tree_changed();
     }
 
@@ -1793,7 +1805,8 @@ impl AppState {
             self.dialog = None;
         }
 
-        let mut effects = Vec::new();
+        // Before anything below returns: partial trees are searched too.
+        let mut effects = self.search_tree_changed();
         if adopting.filter != self.filter {
             effects.push(self.find_large_files(Arc::clone(&adopting.tree)));
         }
@@ -2246,6 +2259,7 @@ impl AppState {
                 self.cleanup.finding_old = false;
                 self.cleanup.finding_projects = false;
                 self.cleanup.finding_empty = false;
+                self.search.searching = false;
                 Text::InternalError
             }
             Work::Plan | Work::Shell => Text::InternalError,

@@ -217,7 +217,7 @@ pub(super) fn index_key(index: usize) -> u32 {
 }
 
 /// The colour that the treemap gives an extension.
-fn swatch(extension: &str) -> Color {
+pub(super) fn swatch(extension: &str) -> Color {
     let [red, green, blue] = extension_color(extension);
     Color::rgb(red, green, blue)
 }

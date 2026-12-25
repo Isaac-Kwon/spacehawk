@@ -524,7 +524,7 @@ impl Root {
 
     /// An event of a list with `count` rows, each of which stands for the entry that `entry`
     /// returns. The row `current` is the one of the selected entry.
-    fn entry_event(
+    pub(super) fn entry_event(
         &mut self,
         event: ListEvent,
         current: Option<usize>,

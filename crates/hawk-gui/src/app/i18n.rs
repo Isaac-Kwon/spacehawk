@@ -417,6 +417,23 @@ texts! {
         "Some records of the file system could not be read or belong to no known folder, so empty folders of that drive are not listed. Try scanning a folder instead of the drive.";
     EmptyProgramPlace: "Windows나 프로그램이 사용하는 위치라서 빈 폴더를 표시하지 않습니다.",
         "This place belongs to Windows or to programs, so its empty folders are not listed.";
+    // app-search
+    SearchTab: "검색", "Search";
+    SearchHint: "파일 또는 폴더 이름(Ctrl+F)", "File or folder name (Ctrl+F)";
+    SearchKinds: "검색할 항목", "What to search for";
+    SearchAll: "파일과 폴더", "Files and folders";
+    SearchFiles: "파일", "Files";
+    SearchFolders: "폴더", "Folders";
+    SearchHelp: "입력한 단어가 모두 들어 있는 이름을 찾으며 대소문자는 구분하지 않습니다. 공백이 들어 있는 이름은 \"큰따옴표\"로 묶으세요. *는 여러 글자, ?는 한 글자를 대신하며 이때는 이름 전체가 일치해야 합니다. \\가 들어 있는 단어는 경로에서 찾습니다.",
+        "Finds names that contain all words, in upper or lower case. Put \"quotes\" around a name with spaces. * stands for any characters and ? for one; the whole name must match then. A word with \\ is looked for in the path.";
+    SearchNothingTyped: "찾을 이름을 위에 입력하세요.", "Type a name above.";
+    SearchNoScan: "먼저 드라이브나 폴더를 검사하세요.", "Scan a drive or folder first.";
+    SearchNoMatch: "일치하는 파일이나 폴더가 없습니다.", "No file or folder matches.";
+    SearchNoMatchYet: "지금까지 검사한 범위에는 일치하는 항목이 없습니다. 검사가 끝나지 않아 빠진 항목이 있을 수 있습니다.",
+        "Nothing matches in what has been scanned. The scan is not complete, so matches may be missing.";
+    SearchSummary: "파일 {0}개, 폴더 {1}개, 합계 {2}", "{0} files, {1} folders, total {2}";
+    SearchShown: "큰 순서로 {0}개만 표시", "only the largest {0} are shown";
+    SearchPartial: "검사가 끝나지 않아 빠진 항목이 있을 수 있습니다.", "The scan is not complete, so matches may be missing.";
     // app-changes
     SaveSnapshot: "스냅샷 저장", "Save snapshot";
     SnapshotSaved: "스냅샷을 저장했습니다: {0}", "Snapshot saved to {0}";
