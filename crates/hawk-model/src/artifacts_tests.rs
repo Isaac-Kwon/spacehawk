@@ -86,7 +86,7 @@ fn check(paths: &[&str], expected: &[(&str, ArtifactKind, &str)]) {
 #[test]
 fn finds_every_kind_ignoring_case() {
     use ArtifactKind::*;
-    let cases: [(&[&str], ArtifactKind, &str); 17] = [
+    let cases: [(&[&str], ArtifactKind, &str); 19] = [
         (
             &[r"p\CARGO.toml", r"p\Target\Debug\a"],
             RustTarget,
@@ -99,18 +99,23 @@ fn finds_every_kind_ignoring_case() {
             "Node_Modules",
         ),
         (&[r"p\node_modules\a"], NodeModules, "node_modules"),
-        (&[r"p\App.CSPROJ", r"p\bin\a"], DotnetBuild, "bin"),
-        (&[r"p\App.fsproj", r"p\obj\a"], DotnetBuild, "obj"),
-        (&[r"p\App.vbproj", r"p\Bin\a"], DotnetBuild, "Bin"),
+        (&[r"p\App.CSPROJ", r"p\bin\Debug\a"], DotnetBuild, "bin"),
+        (&[r"p\App.fsproj", r"p\obj\release\a"], DotnetBuild, "obj"),
+        (&[r"p\App.vbproj", r"p\Bin\Release\a"], DotnetBuild, "Bin"),
         (&[r"p\obj\project.assets.json"], DotnetBuild, "obj"),
         (
-            &[r"p\out\CMakeCache.txt", r"p\out\CMakeFiles\"],
+            &[
+                r"p\CMakeLists.txt",
+                r"p\out\CMakeCache.txt",
+                r"p\out\CMakeFiles\",
+            ],
             CMakeBuild,
             "out",
         ),
         (
             // What Visual Studio, FetchContent and the checks of CMake leave behind.
             &[
+                r"p\CMakeLists.txt",
                 r"p\b\CMakeCache.txt",
                 r"p\b\CMakeFiles\CMakeTmp\CMakeLists.txt",
                 r"p\b\_deps\lib-src\CMakeLists.txt",
@@ -119,6 +124,27 @@ fn finds_every_kind_ignoring_case() {
             ],
             CMakeBuild,
             "b",
+        ),
+        (
+            // Where Visual Studio builds, two folders below the project.
+            &[
+                r"p\CMakeLists.txt",
+                r"p\out\x64\CMakeCache.txt",
+                r"p\out\x64\CMakeFiles\",
+            ],
+            CMakeBuild,
+            r"out\x64",
+        ),
+        (
+            &[
+                r"p\env\pyvenv.cfg",
+                r"p\env\Lib\site-packages\a.py",
+                r"p\env\Scripts\python.exe",
+                r"p\env\Include\",
+                r"p\env\.gitignore",
+            ],
+            PythonVenv,
+            "env",
         ),
         (&[r"p\build.gradle", r"p\build\a"], GradleBuild, "build"),
         (&[r"p\build.gradle.kts", r"p\build\a"], GradleBuild, "build"),
@@ -148,7 +174,7 @@ fn finds_every_kind_ignoring_case() {
 
 #[test]
 fn leaves_look_alikes_alone() {
-    let cases: [&[&str]; 17] = [
+    let cases: [&[&str]; 21] = [
         &[r"p\bin\a.exe", r"p\obj\a.obj", r"p\build\a", r"p\target\a"],
         &[r"p\target\debug\a", r"p\pom.xml"],
         &[r"p\Cargo.toml", r"p\target\readme.txt"],
@@ -156,6 +182,26 @@ fn leaves_look_alikes_alone() {
         &[r"p\bin\project.assets.json"],
         &[r"p\App.csproj", r"p\binaries\a", r"p\sub\bin\a"],
         &[r"p\App.csproj.user", r"p\bin\a"],
+        &[
+            r"p\App.csproj",
+            r"p\bin\build.ps1",
+            r"p\bin\tools\.git\HEAD",
+        ],
+        // CMake started by mistake among documents, and an environment among scripts.
+        &[
+            r"p\CMakeCache.txt",
+            r"p\CMakeFiles\",
+            r"p\src\app\CMakeLists.txt",
+            r"p\thesis.docx",
+        ],
+        &[
+            r"p\pyvenv.cfg",
+            r"p\Lib\a",
+            r"p\Scripts\python.exe",
+            r"p\main.py",
+        ],
+        // An installed tool, not an environment of a project.
+        &[r"Users\me\AppData\Roaming\uv\tools\ruff\pyvenv.cfg"],
         &[r"p\settings.gradle", r"p\build\a"],
         &[r"Users\me\.gradle\caches\a"],
         &[r"p\b\CMakeCache.txt"],
@@ -196,6 +242,7 @@ fn leaves_the_packages_of_installed_programs_alone() {
         r"Program Files (x86)\app",
         r"ProgramData\app",
         r"Users\me\AppData\Roaming\npm",
+        r"Users\me\.vscode\extensions\e",
     ] {
         let modules = format!("{path}\\node_modules\\a");
         check(&[&modules], &[]);
@@ -299,7 +346,7 @@ fn groups_sums_and_sorts() {
         (r"big\.git\index", 5, 500),
         (r"big\node_modules\a", 20, 600),
         (r"big\api\api.csproj", 5, 20),
-        (r"big\api\bin\a", 40, 700),
+        (r"big\api\bin\Debug\a", 40, 700),
         (r"unknown\node_modules\a", 1, 9),
     ] {
         put(&mut tree, path, size, modified, NodeFlags::default());

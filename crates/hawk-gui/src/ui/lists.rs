@@ -166,10 +166,12 @@ impl Sources {
         row.node
     }
 
-    fn on_hint_title(&self) -> bool {
+    /// Whether the commands act on what is marked in this list: the title of a group is no
+    /// entry, and another list may have selected something else since.
+    fn hint_is_selected(&self, state: &AppState) -> bool {
         self.hint_selected
             .and_then(|index| self.hint_rows.get(index))
-            .is_some_and(|row| row.node.is_none())
+            .is_none_or(|row| row.node.is_some() && row.node == state.selected)
     }
 
     /// The group of the selected row.
@@ -584,7 +586,7 @@ impl Sources {
             name_room: NameRoom::Share(0.5),
             selected: self.hint_selected,
             reveal: 0,
-            menu: entry_menu(state, !self.on_hint_title(), context),
+            menu: entry_menu(state, self.hint_is_selected(state), context),
             on_event: context.callback(Message::Hints),
         };
         input(lang, &self.hints, self.hints.revision, parts)

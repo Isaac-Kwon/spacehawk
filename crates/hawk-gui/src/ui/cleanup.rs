@@ -14,7 +14,7 @@ use super::list::{CellContent, Column, ListEvent, ListInput, RowContent, RowList
 use super::lists::{
     ALLOCATED, Cached, MODIFIED, NoRows, Parts, address, blank, index_key, input, plain, with_marks,
 };
-use super::pages::{HELP_HEIGHT, hints};
+use super::pages::{LEAST_LIST, NOTE_HEIGHT, hints};
 use super::root::{Message, Root, Ui};
 use crate::app::cleanup::{CleanupAction, CleanupView, OldAge, age_title, artifact_texts};
 use crate::app::columns::{NameRoom, Room};
@@ -30,7 +30,7 @@ const VIEWS: [(CleanupView, Text); 3] = [
 
 /// The kind of an artifact, or when the sources of its project changed. The least width shows
 /// a folder name such as `node_modules`, or the time.
-const ABOUT: Room = Room::new(230.0, 120.0, 0);
+const ABOUT: Room = Room::new(230.0, 120.0, 1);
 
 pub(crate) enum CleanupMessage {
     /// The caption of the chosen view.
@@ -123,6 +123,11 @@ impl CleanupSource {
     fn builds_input(&self, state: &AppState, context: &ViewContext<Root>) -> ListInput {
         let lang = state.lang;
         let selected = self.selected_build(state);
+        // The title of a project is its whole folder, and its size only that of the output:
+        // nobody should delete the sources by mistake here.
+        let on_artifact = selected
+            .and_then(|index| self.build_rows.get(index))
+            .is_some_and(|row| row.kind.is_some());
         let about = Column {
             is_text: true,
             ..plain(lang, Text::ViewBuilds, Some(ABOUT))
@@ -138,7 +143,7 @@ impl CleanupSource {
             name_room: NameRoom::Share(0.5),
             selected,
             reveal: 0,
-            menu: entry_menu(state, selected.is_some(), context),
+            menu: entry_menu(state, on_artifact, context),
             on_event: context
                 .callback(|event: ListEvent| Message::Cleanup(CleanupMessage::Builds(event))),
         };
@@ -385,14 +390,13 @@ fn old(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
         .on_selection_changed(
             context.callback(|index: Option<usize>| Message::Cleanup(CleanupMessage::Age(index))),
         );
+    let help = ScrollViewer::new()
+        .grid_row(1)
+        .max_height(NOTE_HEIGHT)
+        .content(small(t(lang, Text::OldHelp)));
     let head = Grid::new()
-        .columns([GridLength::Auto, GridLength::STAR])
-        .children((
-            choice,
-            small(t(lang, Text::OldHelp))
-                .grid_column(1)
-                .vertical_alignment(VerticalAlignment::Center),
-        ));
+        .rows([GridLength::Auto, GridLength::Auto])
+        .children((choice, help));
     let omitted = state.cleanup.old.omitted;
     let status = if state.cleanup.finding_old {
         t(lang, Text::Searching).to_string()
@@ -403,7 +407,11 @@ fn old(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
     };
     let list = component::<RowList>("old", ui.cleanup.old_input(state, context));
     Grid::new()
-        .rows([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+        .rows([
+            GridLength::Auto,
+            GridLength::STAR.min(LEAST_LIST),
+            GridLength::Auto,
+        ])
         .children((
             head,
             Border::new().grid_row(1).content(list),
@@ -423,14 +431,20 @@ fn builds(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
     };
     let list = component::<RowList>("builds", ui.cleanup.builds_input(state, context));
     Grid::new()
-        .rows([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+        .rows([
+            GridLength::Auto,
+            GridLength::STAR.min(LEAST_LIST),
+            GridLength::Auto,
+        ])
         .children((
-            small(t(lang, Text::BuildsHelp)),
+            ScrollViewer::new()
+                .max_height(NOTE_HEIGHT)
+                .content(small(t(lang, Text::BuildsHelp))),
             Border::new().grid_row(1).content(list),
             // Long explanations scroll, so that the list keeps its place.
             ScrollViewer::new()
                 .grid_row(2)
-                .max_height(HELP_HEIGHT)
+                .max_height(NOTE_HEIGHT)
                 .content(small(&advice).automation_live_setting(AutomationLiveSetting::Polite)),
         ))
         .into()

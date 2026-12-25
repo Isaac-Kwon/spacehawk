@@ -16,6 +16,10 @@ use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
 
 pub(super) const HELP_HEIGHT: f64 = 84.0;
+/// A few lines of help above or below a list; more of it scrolls.
+pub(super) const NOTE_HEIGHT: f64 = 40.0;
+/// A list keeps at least this height, which is a few rows.
+pub(super) const LEAST_LIST: f64 = 80.0;
 
 const TABS: [(Tab, Text); 6] = [
     (Tab::Extensions, Text::Extensions),

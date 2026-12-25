@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use hawk_model::Tree;
 use hawk_model::diff::{Diff, DiffId, DiffKind, Presence};
@@ -9,10 +10,10 @@ use windows_reactor::*;
 
 use super::chrome::entry_menu;
 use super::keys::{ListKey, moved};
-use super::list::{CellContent, ListEvent, ListInput, RowContent, RowList, Rows};
+use super::list::{CellContent, EXPANDER_QUIET, ListEvent, ListInput, RowContent, RowList, Rows};
 use super::lists::{ALLOCATED, Cached, NoRows, Parts, address, blank, index_key, input, plain};
 use super::root::{Message, Root, Ui};
-use crate::app::changes::{ChangesAction, Comparison, StoredSnapshot, change_text};
+use crate::app::changes::{ChangesAction, Comparison, StoredSnapshot, change_text, is_same_kind};
 use crate::app::columns::{NameRoom, Room};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Action, AppState};
@@ -33,6 +34,9 @@ pub(crate) enum ChangesMessage {
 pub(crate) struct ChangesSource {
     stored: Cached,
     changed: Cached,
+    /// The last use of an expander. It exchanges the rows, so that a double click would hit
+    /// another expander the second time.
+    toggled: Option<Instant>,
 }
 
 impl ChangesSource {
@@ -40,6 +44,7 @@ impl ChangesSource {
         Self {
             stored: Cached::new(),
             changed: Cached::new(),
+            toggled: None,
         }
     }
 
@@ -199,7 +204,9 @@ fn on_entry(state: &AppState) -> bool {
     marked.is_some_and(|&id| {
         let diff = &comparison.diff;
         diff.entry(id)
-            .is_some_and(|entry| entry.kind != DiffKind::SmallFiles)
+            .is_some_and(|entry| {
+                entry.kind != DiffKind::SmallFiles && is_same_kind(entry.kind, tree, selected)
+            })
             // Without the root, which is the same place even if it was typed differently.
             && diff
                 .path_components(id)
@@ -250,7 +257,8 @@ fn button(
     context: &ViewContext<Root>,
 ) -> Button {
     let button = Button::new()
-        .content(t(lang, text))
+        .automation_name(t(lang, text))
+        .content(line(t(lang, text)))
         .is_enabled(action.is_some());
     match action {
         Some(action) => {
@@ -260,15 +268,21 @@ fn button(
     }
 }
 
-fn head(buttons: (Button, Button), text: TextBlock) -> StackPanel {
+/// Two buttons that share the width of the panel, and a text below them.
+fn head((first, second): (Button, Button), text: TextBlock) -> StackPanel {
     StackPanel::new()
         .spacing(6.0)
         .margin(Thickness::uniform(6.0))
         .children((
-            StackPanel::new()
-                .orientation(Orientation::Horizontal)
-                .spacing(8.0)
-                .children(buttons),
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::STAR])
+                .column_spacing(6.0)
+                .children((
+                    first.horizontal_alignment(HorizontalAlignment::Stretch),
+                    second
+                        .grid_column(1)
+                        .horizontal_alignment(HorizontalAlignment::Stretch),
+                )),
             text.automation_live_setting(AutomationLiveSetting::Polite),
         ))
 }
@@ -280,7 +294,8 @@ fn snapshots(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
         .stored_selected
         .filter(|&index| index < changes.stored.len());
     let compare = Button::new()
-        .content(t(lang, Text::CompareNow))
+        .automation_name(t(lang, Text::CompareNow))
+        .content(line(t(lang, Text::CompareNow)))
         .is_enabled(marked.is_some() && can_compare(state))
         .on_click(context.callback(|()| Message::Changes(ChangesMessage::Stored(ACTIVATE))));
     let save = can_save(state).then_some((|| ChangesAction::Save) as fn() -> ChangesAction);
@@ -411,18 +426,25 @@ impl Root {
     ) {
         let action = match message {
             ChangesMessage::Stored(event) => self.stored_event(event),
-            // Only copying: this list never deletes, not even an entry that still exists.
+            // Keys only copy: `Del` in a list about the past would be too easy to mistake.
+            // The context menu offers more if the entry still exists.
             ChangesMessage::Changed(ListEvent::Key(ListKey::CopyPath, _)) => {
                 if on_entry(&self.state) {
                     self.key(ListKey::CopyPath, context);
                 }
                 None
             }
+            ChangesMessage::Changed(ListEvent::Toggle(_)) if self.is_double_toggle() => None,
             ChangesMessage::Changed(event) => self.changed_event(event),
         };
         if let Some(action) = action {
             self.act(Action::Changes(action), context);
         }
+    }
+
+    fn is_double_toggle(&mut self) -> bool {
+        let last = self.ui.changes.toggled.replace(Instant::now());
+        last.is_some_and(|last| last.elapsed() < EXPANDER_QUIET)
     }
 
     fn stored_event(&self, event: ListEvent) -> Option<ChangesAction> {

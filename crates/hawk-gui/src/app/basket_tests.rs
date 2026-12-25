@@ -317,14 +317,42 @@ fn items_are_found_again_in_a_new_tree() {
 }
 
 #[test]
+fn another_entry_that_took_the_name_is_not_in_the_basket() {
+    let mut before = Tree::new(&wide(ROOT));
+    let top = before.root();
+    file(&mut before, top, "x", 1);
+    file(&mut before, top, "y", 1);
+    let mut state = scanned(before);
+    add(&mut state, &["x"]);
+    add(&mut state, &["y"]);
+
+    let mut after = Tree::new(&wide(ROOT));
+    let top = after.root();
+    let folder = dir(&mut after, top, "x");
+    file(&mut after, folder, "thesis.docx", 1);
+    file(&mut after, top, "y", 1);
+    refresh(&mut state, Arc::new(after));
+    assert_eq!(names(&state), ["y"]);
+}
+
+#[test]
+fn a_changed_creation_time_means_another_entry() {
+    let mut tree = Tree::new(&wide(ROOT));
+    let top = tree.root();
+    let id = crate::app::test_support::add(&mut tree, top, "x", NodeKind::File, 1, 100);
+    let mut item = BasketItem::new(&tree, id, tree.path_components(id));
+    assert!(item.is_same(&tree, id));
+    item.created = 0;
+    assert!(item.is_same(&tree, id), "unknown");
+    item.created = 900;
+    assert!(!item.is_same(&tree, id));
+}
+
+#[test]
 fn a_tree_with_another_root_has_none_of_the_items() {
     let tree = sample(ROOT);
     let id = find(&tree, &["big", "deep"]);
-    let items = [BasketItem {
-        names: tree.path_components(id),
-        id,
-        allocated: 0,
-    }];
+    let items = [BasketItem::new(&tree, id, tree.path_components(id))];
     assert_eq!(find_items(&tree, &items), [Some(id)]);
     assert_eq!(find_items(&sample(r"D:\"), &items), [None]);
 }

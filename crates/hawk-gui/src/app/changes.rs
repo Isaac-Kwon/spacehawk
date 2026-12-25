@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hawk_model::Tree;
 use hawk_model::diff::{Diff, DiffEntry, DiffId, DiffKind};
 use hawk_model::format::filetime_iso8601;
 use hawk_model::names::lossy;
 use hawk_model::snapshot::{EXTENSION, Snapshot, SnapshotInfo};
+use hawk_model::{NodeFlags, NodeId, NodeKind, Tree};
 use hawk_platform::app_files;
 
 use super::i18n::{Text, signed_size};
@@ -288,16 +288,23 @@ impl AppState {
         };
         comparison.selected = Some(index);
         let names = comparison.diff.path_components(id);
-        let node = self
-            .tree
-            .as_ref()
-            .and_then(|tree| tree.find_wide(names.get(1..)?));
+        let node = self.tree.as_ref().and_then(|tree| {
+            let node = tree.find_wide(names.get(1..)?)?;
+            is_same_kind(comparison.diff.entry(id)?.kind, tree, node).then_some(node)
+        });
         match node {
             Some(node) => self.handle(Action::Select(node, Origin::Elsewhere)),
             // It is gone.
             None => Vec::new(),
         }
     }
+}
+
+/// Whether an entry of the current tree with the name of a row can be what the row shows. A
+/// folder that is gone may have left its name to a file.
+pub(crate) fn is_same_kind(kind: DiffKind, tree: &Tree, node: NodeId) -> bool {
+    let is_folder = tree.kind(node) == NodeKind::Dir && !tree.flags(node).contains(NodeFlags::LINK);
+    (kind == DiffKind::File) != is_folder
 }
 
 /// How much an entry has grown or shrunk, such as `+1.5 GiB`.

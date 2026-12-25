@@ -1,7 +1,6 @@
 //! `hawk diff`: compare a snapshot with another one, or with a folder scanned now.
 
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::BufReader;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
@@ -10,6 +9,7 @@ use hawk_model::diff::{Diff, DiffEntry, DiffId, DiffKind, Presence};
 use hawk_model::format::filetime_utc;
 use hawk_model::names;
 use hawk_model::snapshot::{EXTENSION, SMALL_FILE, Snapshot};
+use hawk_platform::app_files;
 
 use crate::args;
 use crate::compare::signed;
@@ -96,7 +96,7 @@ fn is_snapshot(path: &Path) -> bool {
 
 fn read(path: &Path) -> Result<Snapshot, String> {
     let failed = |error: &dyn std::fmt::Display| format!("cannot read {}: {error}", path.display());
-    let file = File::open(path).map_err(|error| failed(&error))?;
+    let file = app_files::open(path).map_err(|error| failed(&error))?;
     Snapshot::read_from(&mut BufReader::new(file)).map_err(|error| failed(&error))
 }
 

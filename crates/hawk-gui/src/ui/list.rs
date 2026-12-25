@@ -37,7 +37,7 @@ const MAX_GRANULAR_CHANGE: usize = 500;
 /// The scroll range grows only after the layout of new rows, so one request may fall short.
 const REVEAL_ATTEMPTS: u32 = 12;
 /// A double click on an expander also arrives as a double click on its row.
-const EXPANDER_QUIET: Duration = Duration::from_millis(700);
+pub(super) const EXPANDER_QUIET: Duration = Duration::from_millis(700);
 
 /// Rows built so far, as evidence in the test mode that the lists show something.
 pub(crate) static ROWS_BUILT: AtomicU64 = AtomicU64::new(0);

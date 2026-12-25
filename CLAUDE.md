@@ -4,13 +4,18 @@ Standing instructions for coding sessions on spacehawk, a Windows disk space ana
 Rust. `KICKOFF.md` is the full brief; read it before non-trivial work. If this file and
 KICKOFF.md disagree, KICKOFF.md wins.
 
-Milestone status: M0 is complete (`docs/feasibility.md`). **M1 to M6 are implemented**; what was
-checked, and what was not, is in `docs/milestones.md`. Open: the owner's checks on the reference
+Milestone status: M0 is complete (`docs/feasibility.md`). **M1 to M9 are implemented** (M7 cleanup
+basket and more hints, M8 old files and build output, M9 snapshots; the owner ordered M7 to M9 on
+2026-12-25); what was checked, and what was not, is in `docs/milestones.md`. Open: the owner's checks on the reference
 PC (KICKOFF section 9 and M4), and the limits listed there.
 
 Decisions taken for the owner (told to the owner, not objected to; the owner may change them):
 
 - M2 lists: `ItemsRepeater` with our own selection and keyboard navigation.
+- M8: a folder counts as build output only with evidence and, in doubt, not at all, because the
+  user may delete what the list shows.
+- M9: only the user saves snapshots, in `%LOCALAPPDATA%\spacehawk\snapshots`, and the program
+  never deletes them. Files under 1 MiB are summed for each folder.
 - M5 deletion in the application data folders: "Move to Recycle Bin" is refused there; a
   folder is tested with a file of our own before deleting; every deletion is verified.
 
@@ -29,6 +34,9 @@ Decisions taken for the owner (told to the owner, not objected to; the owner may
 - Commit and push without asking first, with the owner as the author (owner, 2026-12-25).
 - **Commit in detail** (what and why) and **push frequently** to
   `github.com/Isaac-Kwon/spacehawk`, branch `main`.
+- **Releases** (owner, 2026-12-25): when the product is in a reasonable state and CI is green,
+  raise `version` in the root `Cargo.toml` (and `Cargo.lock`) by 0.0.1, update
+  `ci/release-notes.md`, and start `.github/workflows/release.yml` on `main` with that version.
 - **Never add a dependency and never install anything without asking first.**
 - **Ask the owner** for any run that needs administrator rights or reads the real `C:`
   volume on their machine.
@@ -152,6 +160,10 @@ cargo run --locked -p xtask -- enforce
 cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only <exe>...
 hawk scan <PATH> [--mft|--walk]
 hawk compare <DRIVE>
+hawk old <PATH> [--days N] [--top N]
+hawk builds <PATH> [--top N]
+hawk snapshot <PATH> --out <file> [--force]
+hawk diff <OLD> <NEW> [--depth N] [--top N]
 hawk reconcile <DRIVE> [--report <path>]
 spacehawk --smoke <DIR> --report <path> [--auto-exit-ms N]
 ci/run-gui.ps1
@@ -170,17 +182,18 @@ Recycle Bin probe that found a permanent deletion; it is reported and does not f
 
 | Path | Contents | Limits |
 |---|---|---|
-| `crates/hawk-model` | Tree arena, aggregation, filters, extension statistics | Platform-independent; no platform calls |
+| `crates/hawk-model` | Tree arena, aggregation, filters, extension statistics, hints, old files, build output, snapshots and their comparison | Platform-independent; no platform calls |
 | `crates/hawk-scan` | `Scanner` trait, MFT scanner, directory walker | Platform calls go through `hawk-platform`; read-only |
 | `crates/hawk-treemap` | Treemap layout | GUI-independent, computation only |
 | `crates/hawk-actions` | Recycle Bin, deletion, Explorer integration, safety checks | No `windows` crate and no `Command`; goes through `hawk-platform` |
-| `crates/hawk-platform` | Volume reads, WinRT calls, launching programs | The only crate that may use `windows`, open volumes or (besides `xtask`) use `std::process::Command` |
+| `crates/hawk-platform` | Volume reads, WinRT calls, launching programs, the files of the application (`app_files`) | The only crate that may use `windows`, open volumes or (besides `xtask`) use `std::process::Command` |
 | `crates/hawk-cli` | `hawk`: scanning, export, benchmarking, feasibility | No UI crates |
 | `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
 | `ci/` | Scripts used by CI, including the feasibility harness | |
-| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M6), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
+| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `milestones.md` (results and limits of M1 to M9), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
 | `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility`, `m1`, `gui` | |
+| `.github/workflows/release.yml` | Builds, tests and publishes a release | Started by hand on `main`, or by a tag `v*` |
 
 ## Facts to remember
 

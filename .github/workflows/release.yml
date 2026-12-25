@@ -45,9 +45,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           if [[ "$EVENT" == workflow_dispatch ]]; then
+            if [[ "$REF" != refs/heads/main ]]; then
+              echo "::error::Start this workflow on main."
+              exit 1
+            fi
             version="${INPUT_VERSION#v}"
           else
             version="${TAG_NAME#v}"

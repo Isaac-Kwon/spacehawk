@@ -458,6 +458,17 @@ fn walks_through_the_changes() {
 }
 
 #[test]
+fn a_folder_that_is_gone_does_not_select_the_file_with_its_name() {
+    let mut tree = Tree::new(&hawk_model::names::wide(ROOT));
+    let top = tree.root();
+    let gone = file(&mut tree, top, "x", MIB);
+    assert!(is_same_kind(DiffKind::File, &tree, gone));
+    assert!(!is_same_kind(DiffKind::Folder, &tree, gone));
+    assert!(is_same_kind(DiffKind::Folder, &tree, top));
+    assert!(!is_same_kind(DiffKind::File, &tree, top));
+}
+
+#[test]
 fn lists_the_snapshots_of_the_same_root_newest_first() {
     let folder = TempFolder::new();
     let old = save_in(&folder.0, &sample(ROOT), 10);

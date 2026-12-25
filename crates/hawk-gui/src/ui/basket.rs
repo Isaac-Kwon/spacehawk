@@ -12,15 +12,13 @@ use windows_reactor::*;
 use super::keys::{ListKey, moved};
 use super::list::{CellContent, ListEvent, ListInput, RowContent, RowList, Rows};
 use super::lists::{ALLOCATED, Cached, NoRows, Parts, address, blank, input, plain, with_marks};
+use super::pages::{LEAST_LIST, NOTE_HEIGHT};
 use super::root::{Message, Root, Ui};
 use crate::app::basket::{BasketAction, BasketItem};
 use crate::app::columns::NameRoom;
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState};
 use crate::app::view::marks_signs;
-
-/// A longer explanation scrolls, so that the list and the buttons keep their places.
-const NOTE_HEIGHT: f64 = 52.0;
 
 const EXPLORER: &str = "explorer";
 const COPY: &str = "copy";
@@ -175,7 +173,7 @@ pub(crate) fn page(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vi
         TextBlock::new()
             .text(t(lang, text))
             .font_size(12.0)
-            .text_trimming(TextTrimming::CharacterEllipsis)
+            .text_wrapping(TextWrapping::Wrap)
     };
     // Two columns fit the narrowest panel, where four buttons side by side would not.
     let button = |text, label: TextBlock, enabled: bool| {
@@ -222,40 +220,42 @@ pub(crate) fn page(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vi
                 .on_click(act(|| BasketAction::Delete(How::Permanent))),
         ));
     let buttons = Grid::new()
-        .grid_row(4)
+        .grid_row(3)
         .rows([GridLength::Auto, GridLength::Auto])
         .row_spacing(6.0)
         .margin(Thickness::uniform(6.0))
         .children((sorting, deleting));
     // Nothing to explain while the basket is empty; the list needs the space.
-    let limits = if has_items {
-        t(lang, Text::BasketLimits)
+    let notes = if has_items {
+        format!(
+            "{} {}",
+            t(lang, Text::BasketLimits),
+            t(lang, Text::BasketHelp)
+        )
     } else {
-        ""
+        t(lang, Text::BasketHelp).to_string()
     };
     Grid::new()
         .rows([
-            GridLength::Auto,
-            GridLength::STAR,
+            GridLength::STAR.min(LEAST_LIST),
             GridLength::Auto,
             GridLength::Auto,
             GridLength::Auto,
         ])
         .children((
-            line(t(lang, Text::BasketHelp)).margin(Thickness::uniform(6.0)),
-            Border::new().grid_row(1).content(component::<RowList>(
+            Border::new().content(component::<RowList>(
                 "basket",
                 ui.basket.list(state, context),
             )),
             line(&summary(state))
-                .grid_row(2)
+                .grid_row(1)
                 .margin(Thickness::new(6.0, 4.0, 6.0, 0.0))
                 .font_weight(FontWeight::SEMI_BOLD)
                 .automation_live_setting(AutomationLiveSetting::Polite),
             ScrollViewer::new()
-                .grid_row(3)
+                .grid_row(2)
                 .max_height(NOTE_HEIGHT)
-                .content(line(limits).margin(Thickness::xy(6.0, 2.0))),
+                .content(line(&notes).margin(Thickness::xy(6.0, 2.0))),
             buttons,
         ))
         .into()

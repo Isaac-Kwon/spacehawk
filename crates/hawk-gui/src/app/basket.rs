@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use hawk_actions::How;
-use hawk_model::{NodeId, Tree};
+use hawk_model::{NodeId, NodeKind, Tree};
 
 use super::i18n::{self, Text};
 use super::rows::is_ancestor;
@@ -25,6 +25,28 @@ pub(crate) struct BasketItem {
     pub(crate) id: NodeId,
     /// Its allocated size in the current tree.
     pub(crate) allocated: u64,
+    /// Kind and creation time (0 if unknown): another entry that took the name is not the
+    /// one the user chose.
+    kind: NodeKind,
+    created: u64,
+}
+
+impl BasketItem {
+    fn new(tree: &Tree, id: NodeId, names: Vec<Vec<u16>>) -> Self {
+        Self {
+            names,
+            id,
+            allocated: tree.total_allocated(id),
+            kind: tree.kind(id),
+            created: tree.created(id),
+        }
+    }
+
+    /// Whether `id` can still be the entry that was put into the basket.
+    fn is_same(&self, tree: &Tree, id: NodeId) -> bool {
+        let created = tree.created(id);
+        self.kind == tree.kind(id) && (self.created == created || self.created == 0 || created == 0)
+    }
 }
 
 /// What the user has collected.
@@ -122,11 +144,7 @@ impl AppState {
             self.notice = Some(Notice::info(Text::BasketFull, vec![limit]));
             return Vec::new();
         }
-        items.push(BasketItem {
-            names: tree.path_components(id),
-            id,
-            allocated: tree.total_allocated(id),
-        });
+        items.push(BasketItem::new(&tree, id, tree.path_components(id)));
         let last = items.len() - 1;
         let selected =
             marked.map(|old| items.iter().position(|item| item.id == old).unwrap_or(last));
@@ -173,17 +191,13 @@ impl AppState {
         let mut items = Vec::with_capacity(old.len());
         for (index, (item, found)) in old.iter().zip(find_items(tree, old)).enumerate() {
             // Two entries of a damaged volume can have the same path.
-            let Some(id) = found.filter(|&id| seen.insert(id)) else {
+            let Some(id) = found.filter(|&id| item.is_same(tree, id) && seen.insert(id)) else {
                 continue;
             };
             if self.basket.selected == Some(index) {
                 selected = Some(items.len());
             }
-            items.push(BasketItem {
-                names: item.names.clone(),
-                id,
-                allocated: tree.total_allocated(id),
-            });
+            items.push(BasketItem::new(tree, id, item.names.clone()));
         }
         self.basket.replace_with(items, selected);
     }

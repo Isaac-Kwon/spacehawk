@@ -118,10 +118,27 @@ const PYTHON_BYTECODE: u32 = 1 << 15;
 const INNER_SOURCE: u32 = 1 << 16;
 const INNER_PROJECT: u32 = 1 << 17;
 // Where an entry is.
-/// Among installed programs, which need their `node_modules`.
+/// Among installed programs, which need their `node_modules` and environments.
 const INSTALLED: u32 = 1 << 18;
 /// In an artifact, the Recycle Bin or `.git`, or a link: not looked at.
 const CLOSED: u32 = 1 << 19;
+/// The folder directly holds something that `python -m venv` and its like do not make.
+const NOT_VENV: u32 = 1 << 20;
+
+/// What tools put directly into a virtual environment.
+const VENV_NAMES: [&str; 11] = [
+    "pyvenv.cfg",
+    "Lib",
+    "lib64",
+    "Scripts",
+    "bin",
+    "Include",
+    "share",
+    "etc",
+    ".gitignore",
+    "CACHEDIR.TAG",
+    ".lock",
+];
 
 const FILES: [(&str, u32); 16] = [
     ("Cargo.toml", CARGO),
@@ -159,11 +176,14 @@ const FOLDERS: [(&str, u32); 4] = [
     ("CMakeFiles", CMAKE_FILES),
 ];
 
-const INSTALL_PLACES: [&str; 4] = [
+const INSTALL_PLACES: [&str; 6] = [
     "Program Files",
     "Program Files (x86)",
     "ProgramData",
     "AppData",
+    // Extensions of the editor.
+    ".vscode",
+    ".vscode-server",
 ];
 
 /// What is known about a node.
@@ -215,8 +235,9 @@ pub fn find_projects(tree: &Tree) -> Vec<Project> {
         let mut own = get(&facts, id);
         own.bits |= outer.bits & (INSTALLED | CLOSED) | place(tree, id, holder.is_none());
         if tree.kind(id) == NodeKind::Dir && own.bits & CLOSED == 0 {
-            if let Some(kind) = artifact_kind(last_part(tree.name_bytes(id)), own.bits, outer.bits)
-            {
+            let project = outer.project.map_or(0, |id| get(&facts, id).bits);
+            let name = last_part(tree.name_bytes(id));
+            if let Some(kind) = artifact_kind(name, own.bits, outer.bits, project) {
                 own.bits |= CLOSED;
                 if let Some(holder) = holder {
                     let root = outer.project.unwrap_or(holder);
@@ -288,6 +309,16 @@ fn add_bits(facts: &mut [Facts], id: NodeId, bits: u32) {
 /// What the entry says about the folder that holds it.
 fn evidence(tree: &Tree, id: NodeId) -> u32 {
     let name = tree.name_bytes(id);
+    let foreign = if VENV_NAMES.iter().any(|known| is_named(name, known)) {
+        0
+    } else {
+        NOT_VENV
+    };
+    foreign | marks(tree, id, name)
+}
+
+/// The meaning of a known name.
+fn marks(tree: &Tree, id: NodeId, name: &[u8]) -> u32 {
     let named = |names: &[(&str, u32)]| {
         names
             .iter()
@@ -338,8 +369,11 @@ fn place(tree: &Tree, id: NodeId, is_scan_root: bool) -> u32 {
     }
 }
 
-/// The kind of a folder, from what it holds (`own`) and what is next to it (`beside`).
-fn artifact_kind(name: &[u8], own: u32, beside: u32) -> Option<ArtifactKind> {
+/// The kind of a folder, from what it holds (`own`), what is next to it (`beside`) and what
+/// the folder of its project holds (`project`).
+///
+/// In doubt a folder is no artifact: a missed one costs space, a wrong one somebody's work.
+fn artifact_kind(name: &[u8], own: u32, beside: u32, project: u32) -> Option<ArtifactKind> {
     let named = |wanted| is_named(name, wanted);
     let kind = if named("target")
         && (own & RUST_TAG != 0 || (own & RUST_PROFILE != 0 && beside & CARGO != 0))
@@ -347,17 +381,25 @@ fn artifact_kind(name: &[u8], own: u32, beside: u32) -> Option<ArtifactKind> {
         ArtifactKind::RustTarget
     } else if named("node_modules") && own & INSTALLED == 0 {
         ArtifactKind::NodeModules
-    } else if (named("bin") || named("obj")) && beside & DOTNET_PROJECT != 0
+    } else if (named("bin") || named("obj"))
+        && beside & DOTNET_PROJECT != 0
+        // People keep their own files in `bin` too.
+        && own & RUST_PROFILE != 0
         || named("obj") && own & NUGET_ASSETS != 0
     {
         ArtifactKind::DotnetBuild
-    } else if own & CMAKE_CACHE != 0 && own & CMAKE_FILES != 0 && own & INNER_SOURCE == 0 {
+    } else if own & CMAKE_CACHE != 0
+        && own & CMAKE_FILES != 0
+        && own & INNER_SOURCE == 0
+        // CMake builds wherever it is started, also among documents.
+        && (beside | project) & CMAKE_LISTS != 0
+    {
         ArtifactKind::CMakeBuild
     } else if named("build") && beside & GRADLE_SCRIPT != 0
         || named(".gradle") && beside & (GRADLE_SCRIPT | GRADLE_SETTINGS) != 0
     {
         ArtifactKind::GradleBuild
-    } else if own & VENV_CONFIG != 0 && own & INNER_PROJECT == 0 {
+    } else if own & VENV_CONFIG != 0 && own & (INNER_PROJECT | NOT_VENV | INSTALLED) == 0 {
         ArtifactKind::PythonVenv
     } else if named("__pycache__") && own & PYTHON_BYTECODE != 0 {
         ArtifactKind::PythonCache
