@@ -29,7 +29,6 @@ unsafe_code = "forbid"
 hawk-model = { path = "crates/hawk-model" }
 hawk-scan = { path = "crates/hawk-scan" }
 hawk-treemap = { path = "crates/hawk-treemap" }
-hawk-actions = { path = "crates/hawk-actions" }
 hawk-platform = { path = "crates/hawk-platform" }
 
 # External crates: the complete allowlist (KICKOFF section 4). All from microsoft/windows-rs,
