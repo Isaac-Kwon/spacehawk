@@ -409,7 +409,7 @@ fn bench_treemap(arguments: &[OsString]) -> Result<Command, String> {
 
 /// Takes `argument` as the one `<PATH>`. A bare drive such as `C:` means its root, not the
 /// current directory on that drive.
-fn positional(path: &mut Option<PathBuf>, argument: &OsStr) -> Result<(), String> {
+pub(crate) fn positional(path: &mut Option<PathBuf>, argument: &OsStr) -> Result<(), String> {
     let is_option = argument.to_str().is_some_and(|text| text.starts_with("--"));
     if path.is_some() || argument.is_empty() || is_option {
         return Err(format!("unexpected argument: {}", argument.display()));
@@ -419,7 +419,7 @@ fn positional(path: &mut Option<PathBuf>, argument: &OsStr) -> Result<(), String
     Ok(())
 }
 
-fn number<'a, T>(
+pub(crate) fn number<'a, T>(
     rest: &mut impl Iterator<Item = &'a OsString>,
     option: &str,
     min: T,
