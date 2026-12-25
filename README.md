@@ -55,10 +55,14 @@ A zip file with both programs and all earlier versions are under
 | **Fast, exact scan** | With administrator rights, spacehawk reads the file table (MFT) of a local NTFS drive. Otherwise it walks the folders; those sizes are labelled as estimates. Skipped folders are listed. |
 | **Treemap of folder blocks** | Starts with the top-level folders as named blocks. Click a block to split it in place, click its title bar to merge it again, or show all files at once. Colors show the file type or the age. |
 | **Lists and filters** | Folder tree, file extensions and largest files, filtered by name, extension, size and date. |
+| **Search** | Finds files and folders by name, with wildcards such as `*.iso`, and shows the number and total size of all matches. The list holds the 1000 largest. |
+| **Kinds of files** | How much videos, pictures, documents, archives, programs and other kinds take. Selecting a kind highlights it in the treemap. |
+| **Details** | Sizes, dates, attributes and, for a folder, its largest files. |
 | **Used space explained** | Compares the scan of a drive with the usage that Windows reports, and shows what remains unexplained. |
 | **Cleanup hints** | Explains data that often takes a lot of space, such as virtual disks, package caches, memory dumps and old Windows installations. |
 | **Old files** | Files and folders in which nothing was modified for a long time. |
 | **Build output by project** | Rust `target`, `node_modules`, .NET, CMake and Gradle builds, Python environments and caches. |
+| **Empty folders** | Folders without a single file, after a complete scan. Places of Windows and programs are left out. |
 | **Basket** | Collect items from the lists and delete them together. Nothing gets into the basket by itself. |
 | **Snapshots** | Save a scan and later see what has grown or shrunk since. Snapshots stay on your computer, in `%LOCALAPPDATA%\spacehawk\snapshots`. |
 | **Export** | CSV or JSON. |
@@ -73,6 +77,10 @@ The hints and lists only inform; you decide what to delete.
     <td width="50%"><img src="docs/images/age-colors-korean.png" alt="Treemap colored by the age of the files, with the interface in Korean"><br>Colors by age, Korean interface</td>
   </tr>
   <tr>
+    <td width="50%"><img src="docs/images/search.png" alt="Search over all files and folders with the number and total size of the matches"><br>Search with the total of all matches</td>
+    <td width="50%"><img src="docs/images/kinds.png" alt="Sizes by kind of file, with programs and libraries highlighted in the treemap"><br>Kinds of files, highlighted in the treemap</td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/images/cleanup-hints.png" alt="Cleanup hints that explain installer leftovers and temporary files"><br>Cleanup hints with explanations</td>
     <td width="50%"><img src="docs/images/confirm-recycle.png" alt="Confirmation that shows the item, the number of files and their size before moving them to the Recycle Bin"><br>Confirmation before anything is deleted</td>
   </tr>
@@ -80,11 +88,11 @@ The hints and lists only inform; you decide what to delete.
 
 ### Speed
 
-Drive C: of a GitHub `windows-2025` runner, with about 1.24 million files:
+Drive C: of a GitHub `windows-2025` runner, with about 1.24 million files, in several runs:
 
 | Scan | Time |
 |---|---|
-| File table (MFT), with administrator rights | 3.6 to 9 s |
+| File table (MFT), with administrator rights | 3.6 to 19.7 s |
 | Walking the folders | 232 to 309 s |
 
 Your drive will differ. [docs/milestones.md](docs/milestones.md) lists everything that was
@@ -97,6 +105,8 @@ checked and measured.
 | Arrow keys, `Page Up`, `Page Down`, `Home`, `End` | Move in the lists; left and right close and open folders |
 | `Enter` | Open or close a folder in the tree |
 | `Backspace` | Zoom the treemap out, or select the parent folder |
+| `Ctrl+F` | Search |
+| `Alt+Enter` | Show the details |
 | `F5` | Scan again |
 | `Esc` | Clear the highlight of an extension |
 | `Ctrl+C` | Copy the path |
@@ -167,6 +177,9 @@ hawk completions powershell | Out-String | Invoke-Expression
 - Links, folders that contain links, online-only files and network locations cannot be deleted.
 - The treemap zooms with double-click (in the view of all files) and buttons, not with the mouse
   wheel.
+- Kinds of files are told apart by extension only.
+- The application shows dates in local time; exported files and `hawk` use UTC. A change of the time
+  zone needs a restart.
 - Screen readers get no list structure from the lists.
 - Between the last check of an item and its deletion a very short moment remains in which it
   could change.
@@ -194,7 +207,7 @@ flowchart LR
   cli --> treemap
   actions --> platform["hawk-platform<br>all calls to Windows"]
   scan --> platform
-  actions --> model["hawk-model<br>tree, hints, snapshots"]
+  actions --> model["hawk-model<br>tree, search, hints, snapshots"]
   scan --> model
   treemap --> model
 ```
