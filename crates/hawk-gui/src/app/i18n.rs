@@ -394,6 +394,38 @@ texts! {
     BuildVenvAdvice: "가상 환경을 새로 만들고 requirements.txt로 패키지를 다시 설치하세요. 이런 목록 파일이 없으면 설치된 패키지를 먼저 적어 두세요.", "Create it again and install the packages from requirements.txt. Without such a file, note the installed packages first.";
     BuildPycache: "Python 캐시(__pycache__)", "Python cache (__pycache__)";
     BuildPycacheAdvice: "Python이 필요할 때 자동으로 다시 만듭니다.", "Python makes it again when needed.";
+    // app-changes
+    SaveSnapshot: "스냅샷 저장", "Save snapshot";
+    SnapshotSaved: "스냅샷을 저장했습니다: {0}", "Snapshot saved to {0}";
+    SnapshotFailed: "스냅샷을 저장하지 못했습니다.", "The snapshot could not be saved.";
+    SnapshotListFailed: "저장된 스냅샷 목록을 읽지 못했습니다.", "The list of saved snapshots could not be read.";
+    SavingSnapshot: "스냅샷 저장 중...", "Saving snapshot...";
+    CompareNow: "현재 상태와 비교", "Compare with now";
+    Comparing: "비교하는 중...", "Comparing...";
+    CompareFailed: "스냅샷과 비교하지 못했습니다.", "The comparison with the snapshot failed.";
+    BackToSnapshots: "스냅샷 목록으로", "Back to snapshots";
+    NoSnapshots: "저장된 스냅샷이 없습니다. 지금 스냅샷을 저장해 두면 나중에 다시 검사했을 때 무엇이 커졌는지 비교할 수 있습니다.",
+        "There are no snapshots yet. Save one now, and after a later scan you can compare to see what has grown.";
+    SnapshotTaken: "저장 시각", "Taken";
+    SnapshotEstimated: "추정 크기", "Estimated sizes";
+    SnapshotExact: "정확한 크기", "Exact sizes";
+    NoChanges: "달라진 항목이 없습니다.", "Nothing has changed.";
+    ChangeSummary: "{1} 이후 {0}", "{0} since {1}";
+    SmallFilesRow: "1 MiB 미만 파일", "Files under 1 MiB";
+    ChangeNew: "새 항목", "New";
+    ChangeGone: "없어짐", "Gone";
+    MixedAccuracy: "한쪽은 추정 크기이고 다른 쪽은 정확한 크기입니다. 검사 방식 때문에 차이가 날 수 있습니다.",
+        "One scan has estimated sizes and the other exact ones, so differences may come from the way of scanning alone.";
+    IncompleteComparison: "검사하지 못한 폴더가 있습니다. 없어지거나 새로 생긴 것으로 표시된 항목이 실제로는 그대로일 수 있습니다.",
+        "A scan was incomplete. Entries shown as gone or new may not have changed.";
+    RenamedHelp: "이름을 바꾸거나 옮긴 폴더는 없어진 항목과 새 항목으로 표시됩니다.",
+        "A folder that was renamed or moved appears as gone and as new.";
+    ColumnBefore: "이전", "Before";
+    ColumnAfter: "현재", "Now";
+    ColumnChange: "변화량", "Change";
+    ColumnTaken: "저장 시각(UTC)", "Taken (UTC)";
+    ColumnFileSize: "파일 크기", "File size";
+    UpFolder: "상위 폴더", "Up one folder";
 }
 
 /// The text in the given language.
