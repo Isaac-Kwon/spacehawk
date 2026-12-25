@@ -9,6 +9,7 @@ pub(crate) mod basket;
 pub(crate) mod changes;
 pub(crate) mod cleanup;
 pub(crate) mod columns;
+pub(crate) mod details;
 pub(crate) mod i18n;
 pub(crate) mod input;
 pub(crate) mod rows;

@@ -435,6 +435,48 @@ texts! {
         "Items moved to the Recycle Bin free space only after you empty it. Files shared by hard links free space only when the last link is gone.";
     RemoveFromBasket: "바구니에서 빼기", "Remove";
     EmptyBasket: "바구니 비우기", "Empty basket";
+    // app-details
+    Details: "속성", "Details";
+    DetailsKind: "종류", "Kind";
+    KindFile: "파일", "File";
+    KindFolder: "폴더", "Folder";
+    SizeInBytes: "{0}({1}바이트)", "{0} ({1} bytes)";
+    ShareOfParent: "상위 폴더 중 비율", "Share of folder";
+    ShareOfScan: "검사 대상 중 비율", "Share of scan";
+    FilesInside: "포함된 파일", "Files inside";
+    FoldersInside: "포함된 폴더", "Folders inside";
+    DetailsCreated: "만든 날짜", "Created";
+    DetailsUnknown: "알 수 없음", "Unknown";
+    NewestInside: "최근 수정한 파일", "Newest file";
+    LargestInside: "가장 큰 파일", "Largest files";
+    ExtensionsInside: "가장 큰 확장자", "Largest extensions";
+    DetailsAttributes: "특성", "Attributes";
+    NoAttributes: "없음", "None";
+    AttributeReadOnly: "읽기 전용", "Read-only";
+    AttributeHidden: "숨김", "Hidden";
+    AttributeSystem: "시스템", "System";
+    AttributeArchive: "보관", "Archive";
+    AttributeTemporary: "임시", "Temporary";
+    AttributeEncrypted: "암호화됨", "Encrypted";
+    AttributePinned: "이 장치에 항상 유지", "Always kept on this device";
+    AttributeUnpinned: "온라인 전용으로 전환 가능", "May become online-only";
+    AttributeReparse: "재분석 지점", "Reparse point";
+    AttributeNotIndexed: "색인 안 함", "Not indexed";
+    NotePartial: "검사가 완료되지 않아 지금까지 찾은 내용만 포함합니다.", "The scan is not complete, so this covers only what was found.";
+    NoteUnreadable: "이 폴더에는 읽지 못한 내용이 있으며 합계에 포함되지 않았습니다.", "Not everything in this folder could be read. What is missing is not included in the totals.";
+    NoteLink: "다른 위치를 가리키는 링크입니다. 링크를 따라가지 않으며 대상의 크기는 여기에 포함하지 않습니다.",
+        "A link to another place. It is not followed, and the size of its target is not included here.";
+    NoteHardLink: "다른 곳에서 이미 계산한 파일의 또 다른 이름(하드 링크)입니다. 그래서 여기서는 크기를 0으로 표시합니다.",
+        "A further name (hard link) of a file counted elsewhere, so its size here is 0.";
+    NoteOnlineOnly: "온라인 전용: 내용이 이 컴퓨터에 없거나 일부만 있습니다. 파일을 열면 내려받습니다.",
+        "Online-only: some or all of the content is not on this computer. Opening the file downloads it.";
+    NoteSparse: "스파스: 비어 있는 부분은 디스크 공간을 차지하지 않습니다.", "Sparse: empty parts of the file take no space on disk.";
+    NoteCompressed: "압축됨: Windows가 압축해서 저장하므로 디스크에서 차지하는 공간이 더 작을 수 있습니다.",
+        "Compressed: Windows stores it compressed, so it may take less space on disk.";
+    NoteResident: "아주 작은 파일이어서 파일 목록(MFT) 안에 저장되고 별도의 공간을 차지하지 않는 것으로 추정합니다.",
+        "The file is so small that it is probably stored inside the file table (MFT) and takes no space of its own.";
+    NoteReparse: "Windows 기능이나 다른 프로그램이 특별하게 처리하는 항목(재분석 지점)입니다.",
+        "Handled in a special way by a Windows feature or another program (reparse point).";
     // ui-changes
     Snapshots: "스냅샷", "Snapshots";
     // ui-treemap

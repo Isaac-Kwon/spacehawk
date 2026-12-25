@@ -16,6 +16,7 @@ use super::pages::{LEAST_LIST, NOTE_HEIGHT};
 use super::root::{Message, Root, Ui};
 use crate::app::basket::{BasketAction, BasketItem};
 use crate::app::columns::NameRoom;
+use crate::app::details::DetailsAction;
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState};
 use crate::app::view::marks_signs;
@@ -24,6 +25,7 @@ const EXPLORER: &str = "explorer";
 const COPY: &str = "copy";
 const ZOOM_IN: &str = "zoom-in";
 const REMOVE: &str = "remove";
+const DETAILS: &str = "details";
 
 pub(crate) enum BasketMessage {
     List(ListEvent),
@@ -139,6 +141,8 @@ fn item_menu(state: &AppState, context: &ViewContext<Root>) -> Menu {
             item(ZOOM_IN, Text::ZoomIn),
             MenuItem::separator("line-1"),
             item(REMOVE, Text::RemoveFromBasket),
+            MenuItem::separator("line-2"),
+            item(DETAILS, Text::Details),
         ],
         context.callback(|key| Message::Basket(BasketMessage::Menu(key))),
     )
@@ -273,6 +277,9 @@ impl Root {
                 Some(EXPLORER) => self.on_marked(|_| Action::ShowInExplorer, context),
                 Some(COPY) => self.on_marked(|_| Action::CopyPath, context),
                 Some(ZOOM_IN) => self.on_marked(Action::ZoomIn, context),
+                Some(DETAILS) => {
+                    self.on_marked(|_| Action::Details(DetailsAction::Open), context);
+                }
                 Some(REMOVE) => self.act(Action::Basket(BasketAction::RemoveSelected), context),
                 _ => {}
             },
@@ -295,9 +302,9 @@ impl Root {
                 // The first click of a double click has marked the row.
                 return self.on_marked(Action::ZoomIn, context);
             }
-            ListEvent::Key(ListKey::CopyPath, _) => {
+            ListEvent::Key(key @ (ListKey::CopyPath | ListKey::Details), _) => {
                 if self.select_marked(context).is_some() {
-                    self.key(ListKey::CopyPath, context);
+                    self.key(key, context);
                 }
                 return;
             }
