@@ -16,7 +16,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use hawk_actions::How;
 use hawk_model::diff::DiffKind;
@@ -29,14 +29,16 @@ use super::root::Message;
 use crate::app::basket::BasketAction;
 use crate::app::changes::{ChangesAction, ChangesEffect};
 use crate::app::cleanup::{CleanupAction, CleanupView};
-use crate::app::i18n::Lang;
+use crate::app::i18n::{self, Lang};
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
-use crate::app::settings::Theme;
+use crate::app::settings::{Column, Theme};
 use crate::app::state::{
     Action, AppState, Dialog, Effect, FilterField, Origin, ScanPhase, SimpleDialog, Tab,
 };
-use crate::app::view::status_text;
+use crate::app::view::{column_title, status_text};
+use crate::app::worker::filetime;
+use crate::app::zone;
 
 pub(crate) const TICK: Duration = Duration::from_millis(200);
 /// How long each step stays on screen, so that a screenshot catches it.
@@ -114,6 +116,12 @@ fn report(key: &str, value: impl std::fmt::Display) {
 /// Proves that the window fits on the screen of the computer.
 pub(crate) fn report_window(size: WindowSize) {
     report("window", format!("{:.0} x {:.0}", size.width, size.height));
+}
+
+/// How the search for the time zone went, and how far it is from UTC now.
+pub(crate) fn report_zone(found: &str) {
+    let now = zone::local().offset_at(filetime(SystemTime::now()));
+    report("time_zone", format!("{found}, {now:+} minutes from UTC"));
 }
 
 /// Tells the harness which step is on screen. Without the file it only takes fewer
@@ -198,6 +206,7 @@ enum Step {
     SelectFile,
     LargeFiles,
     Filter,
+    LocalDates,
     Hints,
     OldFiles,
     Builds,
@@ -230,13 +239,14 @@ enum Step {
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 50] = [
+const STEPS: [(Step, Lang, &str); 52] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
     (Step::SelectFile, Lang::En, "select_file"),
     (Step::LargeFiles, Lang::En, "large_files"),
     (Step::Filter, Lang::En, "filter"),
+    (Step::LocalDates, Lang::En, "local_dates"),
     (Step::Hints, Lang::En, "hints"),
     (Step::OldFiles, Lang::En, "old_files"),
     (Step::Builds, Lang::En, "builds"),
@@ -265,6 +275,7 @@ const STEPS: [(Step, Lang, &str); 50] = [
     (Step::ConfirmRecycle, Lang::En, "confirm_recycle"),
     (Step::ConfirmPermanent, Lang::En, "confirm_permanent"),
     (Step::LargeFiles, Lang::Ko, "korean_large_files"),
+    (Step::LocalDates, Lang::Ko, "korean_local_dates"),
     (Step::Hints, Lang::Ko, "korean_hints"),
     (Step::OldFiles, Lang::Ko, "korean_old_files"),
     (Step::Builds, Lang::Ko, "korean_builds"),
@@ -423,7 +434,7 @@ impl Smoke {
             .map(Message::Act)
             .collect();
         match step {
-            Step::Filter => messages.push(Message::ShowFilter(true)),
+            Step::Filter | Step::LocalDates => messages.push(Message::ShowFilter(true)),
             // The title of a group: it shows the explanation and selects no entry.
             Step::Hints => messages.push(Message::Hints(ListEvent::Select(0))),
             _ => {}
@@ -455,6 +466,18 @@ impl Smoke {
                 // Shows the message about a wrong field, and is not used.
                 Action::SetFilter(FilterField::After, "yesterday".to_string()),
             ],
+            // Both ends are the day that the list shows for the largest file.
+            Step::LocalDates => {
+                self.subject = state.large_files.first().copied();
+                let Some(day) = self.shown_day(state) else {
+                    return Vec::new();
+                };
+                vec![
+                    Action::ShowTab(Tab::LargeFiles),
+                    Action::SetFilter(FilterField::After, day.clone()),
+                    Action::SetFilter(FilterField::Before, day),
+                ]
+            }
             Step::Hints => vec![Action::ShowTab(Tab::Hints)],
             Step::OldFiles => vec![
                 Action::ShowTab(Tab::Hints),
@@ -562,7 +585,7 @@ impl Smoke {
 
     fn clean_up(&self, step: Step) -> Vec<Message> {
         let actions = match step {
-            Step::Filter => {
+            Step::Filter | Step::LocalDates => {
                 return vec![
                     Message::Act(Action::ClearFilter),
                     Message::ShowFilter(false),
@@ -586,6 +609,12 @@ impl Smoke {
             _ => Vec::new(),
         };
         actions.into_iter().map(Message::Act).collect()
+    }
+
+    /// The day, such as `2025-01-31`, that the lists show for the entry of the step.
+    fn shown_day(&self, state: &AppState) -> Option<String> {
+        let date = i18n::date(state.tree.as_ref()?.modified(self.subject?));
+        date.split_once(' ').map(|(day, _)| day.to_string())
     }
 
     /// Whether the step has worked, with a fact for the report; `None` to wait longer.
@@ -637,6 +666,26 @@ impl Smoke {
                     && state.filter_errors == [FilterField::After]
                     && files.all(|&id| state.filter.matches(tree, id));
                 applied.then(|| Ok(format!("{} files", state.large_files.len())))
+            }
+            Step::LocalDates => {
+                let tree = tree?;
+                if !zone::is_known() {
+                    return Some(Err("the time zone is not known".to_string()));
+                }
+                let title = column_title(state.lang, Column::Modified);
+                if title.contains("UTC") {
+                    return Some(Err(format!("the header says {title}")));
+                }
+                let day = self.shown_day(state)?;
+                let mut files = state.large_files.iter();
+                let applied = state.filter.modified_after.is_some()
+                    && state.filter.modified_before.is_some()
+                    && state.filter_errors.is_empty()
+                    && self
+                        .subject
+                        .is_some_and(|id| state.large_files.contains(&id))
+                    && files.all(|&id| i18n::date(tree.modified(id)).starts_with(&day));
+                applied.then(|| Ok(format!("{} files of {day}", state.large_files.len())))
             }
             Step::Hints => {
                 (state.tab == Tab::Hints).then(|| Ok(format!("{} groups", state.hints.len())))

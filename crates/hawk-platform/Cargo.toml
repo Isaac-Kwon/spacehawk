@@ -19,6 +19,8 @@ windows = { workspace = true, features = [
     "ApplicationModel_DataTransfer",
     "Foundation",
     "Foundation_Collections",
+    # The time zone of the computer.
+    "Globalization",
     "Storage",
     "Storage_FileProperties",
     # windows 0.101.0 gates `StorageFolder` behind Search and `StorageFile` behind Streams.

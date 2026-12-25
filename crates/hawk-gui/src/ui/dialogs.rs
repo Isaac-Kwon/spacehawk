@@ -96,6 +96,7 @@ pub(crate) fn dialog(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> 
                     .text(&ui.export_path)
                     .on_text_changed(context.callback(Message::ExportPath))
                     .into(),
+                text(t(lang, Text::ExportUtc)).into(),
             ];
             if let Some(error) = error {
                 let error = with_detail(t(lang, error.text), &error.detail);

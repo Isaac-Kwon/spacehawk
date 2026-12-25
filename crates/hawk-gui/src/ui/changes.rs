@@ -90,7 +90,7 @@ impl Rows for StoredSource {
         let Some(snapshot) = self.snapshots.get(index) else {
             return blank();
         };
-        let taken = i18n::date(snapshot.info.taken);
+        let time = snapshot.info.taken;
         let accuracy = if snapshot.info.estimated {
             Text::SnapshotEstimated
         } else {
@@ -100,11 +100,12 @@ impl Rows for StoredSource {
         let size = i18n::size(snapshot.len);
         RowContent {
             description: format!(
-                "{}: {taken} UTC, {accuracy}, {}: {size}",
+                "{}: {}, {accuracy}, {}: {size}",
                 t(self.lang, Text::SnapshotTaken),
+                i18n::full_date(time),
                 t(self.lang, Text::ColumnFileSize),
             ),
-            text: taken,
+            text: i18n::date(time),
             note: Some(accuracy.to_string()),
             cells: vec![CellContent::Text(size)],
             ..blank()
@@ -354,7 +355,7 @@ fn compared(
         .entry(comparison.folder)
         .map(|entry| change_text(&entry))
         .unwrap_or_default();
-    let taken = format!("{} UTC", i18n::date(comparison.snapshot.info.taken));
+    let taken = i18n::full_date(comparison.snapshot.info.taken);
     let summary = fill(lang, Text::ChangeSummary, &[&change, &taken]);
     let up = diff
         .parent(comparison.folder)

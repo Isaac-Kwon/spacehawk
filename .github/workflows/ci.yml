@@ -372,6 +372,11 @@ jobs:
         shell: powershell
         run: ./ci/install-windows-app-runtime.ps1 -Version $env:WINDOWS_APP_RUNTIME_VERSION -CacheDir "$env:RUNNER_TEMP\windows-app-runtime"
 
+      # The runners use UTC, which would hide a mistake in the conversion to local time.
+      - name: Set a time zone other than UTC
+        shell: powershell
+        run: tzutil /s "Korea Standard Time"
+
       - name: Run the interface checks
         shell: powershell
         run: ./ci/run-gui.ps1

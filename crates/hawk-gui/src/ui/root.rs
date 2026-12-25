@@ -25,6 +25,7 @@ use crate::app::i18n::{Lang, Text, t};
 use crate::app::settings::{self, Settings, Theme, WindowBounds};
 use crate::app::state::{Action, AppState, Dialog, Effect, FilterField, Origin, SimpleDialog};
 use crate::app::worker;
+use crate::app::zone;
 
 /// Shown in the title bar. The icon of the program (see `build.rs`) is made from it.
 const LOGO: &[u8] = include_bytes!("../../assets/spacehawk.svg");
@@ -403,7 +404,9 @@ impl Component for Root {
             Start::Normal => None,
             Start::Smoke(folder) => Some(Smoke::new(folder.clone())),
         };
-        // The test mode shows the same on every computer, whatever settings there are.
+        let zone = zone::Search::start();
+        // The test mode shows the same on every computer, whatever settings there are; only
+        // the dates are in the time zone of the computer.
         let (settings, lang) = if smoke.is_some() {
             (Settings::default(), Lang::En)
         } else {
@@ -411,6 +414,11 @@ impl Component for Root {
             let settings = file.map_or_else(Settings::default, |path| Settings::load(&path));
             (settings, Lang::system())
         };
+        // Before the first row is built, because the lists keep their texts.
+        let zone = zone.finish();
+        if smoke.is_some() {
+            smoke::report_zone(&zone);
+        }
         let target_text = settings
             .targets
             .first()

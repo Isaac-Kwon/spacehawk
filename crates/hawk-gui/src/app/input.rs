@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
+use hawk_model::zone::TimeZone;
 use hawk_platform::DriveLetter;
+
+use super::zone;
 
 const TICKS_PER_DAY: u64 = 864_000_000_000;
 /// Longest accepted input; anything longer is a mistake.
@@ -145,8 +148,12 @@ pub(crate) enum DayEdge {
 }
 
 /// Reads a date such as `2025-01-31`, `2025/1/31`, `2025. 1. 31.` or `20250131` and gives
-/// one end of that day in UTC as FILETIME ticks.
+/// one end of that day in the time zone of the computer as FILETIME ticks in UTC.
 pub(crate) fn parse_date(text: &str, edge: DayEdge) -> Option<u64> {
+    parse_date_in(zone::local(), text, edge)
+}
+
+fn parse_date_in(zone: &TimeZone, text: &str, edge: DayEdge) -> Option<u64> {
     let text = text.trim();
     if text.len() > MAX_INPUT {
         return None;
@@ -170,8 +177,8 @@ pub(crate) fn parse_date(text: &str, edge: DayEdge) -> Option<u64> {
     let days = days_since_1601(number(year, 4)?, number(month, 2)?, number(day, 2)?)?;
     let start = days.checked_mul(TICKS_PER_DAY)?;
     match edge {
-        DayEdge::Start => Some(start),
-        DayEdge::End => start.checked_add(TICKS_PER_DAY - 1),
+        DayEdge::Start => Some(zone.first_at(start)),
+        DayEdge::End => Some(zone.last_at(start.checked_add(TICKS_PER_DAY - 1)?)),
     }
 }
 
@@ -269,6 +276,15 @@ mod tests {
         ] {
             assert_eq!(parse_date(bad, DayEdge::Start), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn dates_are_days_of_the_time_zone() {
+        let korea = TimeZone::find(|_| Some(540)).expect("a zone");
+        let read = |edge| parse_date_in(&korea, "2025-01-31", edge).expect("a date");
+        assert_eq!(filetime_utc(read(DayEdge::Start)), "2025-01-30 15:00 UTC");
+        assert_eq!(filetime_utc(read(DayEdge::End)), "2025-01-31 14:59 UTC");
+        assert_eq!(read(DayEdge::End) - read(DayEdge::Start), TICKS_PER_DAY - 1);
     }
 
     #[test]

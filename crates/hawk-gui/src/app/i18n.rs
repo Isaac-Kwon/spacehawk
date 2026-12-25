@@ -5,6 +5,9 @@
 
 use hawk_model::NodeFlags;
 use hawk_model::format::{filetime_utc, human_bytes};
+use hawk_model::zone::TimeZone;
+
+use super::zone;
 
 /// A language of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +149,7 @@ texts! {
     ColumnAllocated: "할당 크기", "Size on disk";
     ColumnLogical: "크기", "Size";
     ColumnFiles: "파일 수", "Files";
-    ColumnModified: "수정일(UTC)", "Modified (UTC)";
+    ColumnModified: "수정일", "Modified";
     ColumnExtension: "확장자", "Extension";
     ColumnPath: "경로", "Path";
     NoExtension: "(확장자 없음)", "(no extension)";
@@ -312,6 +315,14 @@ texts! {
     ExportExists: "같은 이름의 파일이 이미 있습니다. 다른 이름을 입력하세요.", "A file with this name already exists. Enter another name.";
     ExportNeedsPath: "파일의 전체 경로를 입력하세요.", "Enter the full path of the file.";
 
+    // app-localtime
+    // Shown instead of the texts without `Utc` when the time zone is not known; see `t`.
+    ColumnModifiedUtc: "수정일(UTC)", "Modified (UTC)";
+    ColumnNewestUtc: "마지막 수정일(UTC)", "Last modified (UTC)";
+    ColumnTakenUtc: "저장 시각(UTC)", "Taken (UTC)";
+    ExportUtc: "다른 프로그램에서도 쓸 수 있도록 파일 안의 날짜와 시각은 UTC로 저장합니다.",
+        "Dates and times inside the file are in UTC, so that other programs can rely on them.";
+
     // Settings
     Language: "언어", "Language";
     LanguageSystem: "Windows 설정 사용", "Use the Windows setting";
@@ -375,7 +386,7 @@ texts! {
         "Files and folders that were not modified for a long time. The modification date is not the date of last use, and installers often keep old dates. Check that you no longer need an item before deleting it.";
     NoOld: "이 기간 동안 수정되지 않은 파일이 없습니다.", "Nothing has been left unmodified for this long.";
     OldOmitted: "이 밖에 {0}개가 더 있습니다.", "{0} more not listed";
-    ColumnNewest: "마지막 수정일(UTC)", "Last modified (UTC)";
+    ColumnNewest: "마지막 수정일", "Last modified";
     BuildsHelp: "프로젝트에서 다시 만들 수 있는 파일입니다. 다시 만드는 데 시간이 걸리고 네트워크 연결이 필요할 수 있습니다. 아직 사용하는 프로그램이 들어 있지 않은지 먼저 확인하세요.",
         "Files that can be made again from the project. This takes time and may need a network connection. Check first for programs in them that you still need.";
     NoBuilds: "빌드 결과가 없습니다.", "No build output was found.";
@@ -423,7 +434,7 @@ texts! {
     ColumnBefore: "이전", "Before";
     ColumnAfter: "현재", "Now";
     ColumnChange: "변화량", "Change";
-    ColumnTaken: "저장 시각(UTC)", "Taken (UTC)";
+    ColumnTaken: "저장 시각", "Taken";
     ColumnFileSize: "파일 크기", "File size";
     UpFolder: "상위 폴더", "Up one folder";
     // ui-basket
@@ -461,11 +472,26 @@ texts! {
         "The area of each block is its size on disk. Click a folder to split it, and its title bar to merge it again. The folder list shows the same items.";
 }
 
-/// The text in the given language.
+/// The text in the given language. The titles of dates say so if the dates are in UTC.
 pub(crate) fn t(lang: Lang, text: Text) -> &'static str {
+    let text = if zone::is_known() {
+        text
+    } else {
+        titled_utc(text)
+    };
     match lang {
         Lang::Ko => text.korean(),
         Lang::En => text.english(),
+    }
+}
+
+/// The title to use for a date in UTC instead of one for local time.
+fn titled_utc(text: Text) -> Text {
+    match text {
+        Text::ColumnModified => Text::ColumnModifiedUtc,
+        Text::ColumnNewest => Text::ColumnNewestUtc,
+        Text::ColumnTaken => Text::ColumnTakenUtc,
+        other => other,
     }
 }
 
@@ -529,13 +555,28 @@ pub(crate) fn percent(share: f64) -> String {
     format!("{:.1}%", share * 100.0)
 }
 
-/// A modification time in UTC, `2025-01-31 09:30`, or an empty text if it is unknown. The
-/// column header names the time zone.
+/// A time in the time zone of the computer, `2025-01-31 09:30`, or an empty text if it is
+/// unknown. Should the time zone be unknown, it is in UTC and the column header says so.
 pub(crate) fn date(ticks: u64) -> String {
+    date_in(zone::local(), ticks)
+}
+
+/// [`date`] for a sentence without a header: says itself if it is in UTC.
+pub(crate) fn full_date(ticks: u64) -> String {
+    let text = date(ticks);
+    if text.is_empty() || zone::is_known() {
+        text
+    } else {
+        format!("{text} UTC")
+    }
+}
+
+fn date_in(zone: &TimeZone, ticks: u64) -> String {
     if ticks == 0 {
         return String::new();
     }
-    let text = filetime_utc(ticks);
+    // The formatter only sees numbers; its label is not true for local time.
+    let text = filetime_utc(zone.to_local(ticks));
     text.strip_suffix(" UTC").unwrap_or(&text).to_string()
 }
 
@@ -636,6 +677,18 @@ mod tests {
         assert_eq!(percent(0.1234), "12.3%");
         assert_eq!(date(0), "");
         assert_eq!(date(116_444_736_000_000_000), "1970-01-01 00:00");
+    }
+
+    #[test]
+    fn dates_are_in_the_time_zone() {
+        let korea = TimeZone::find(|_| Some(540)).expect("a zone");
+        assert_eq!(date_in(&korea, 116_444_736_000_000_000), "1970-01-01 09:00");
+        assert_eq!(date_in(&korea, 0), "");
+        // No test sets the zone, so here everything says UTC.
+        assert_eq!(full_date(0), "");
+        assert_eq!(full_date(116_444_736_000_000_000), "1970-01-01 00:00 UTC");
+        assert_eq!(t(Lang::En, Text::ColumnModified), "Modified (UTC)");
+        assert_eq!(Text::ColumnModified.english(), "Modified");
     }
 
     #[test]
