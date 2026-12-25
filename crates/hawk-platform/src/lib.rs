@@ -10,6 +10,7 @@
 
 pub mod drive;
 pub mod error;
+pub mod fs;
 pub mod launch;
 pub mod path;
 pub mod recycle_bin;

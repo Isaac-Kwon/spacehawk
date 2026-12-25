@@ -31,6 +31,12 @@ pub fn volume_space(root: &Path) -> Result<(u64, u64), PlatformError> {
     imp::volume_space(root)
 }
 
+/// The file system name of the volume holding the folder `root`, such as `NTFS`, from
+/// the `System.Volume.FileSystem` property. **Blocking.**
+pub fn volume_file_system(root: &Path) -> Result<String, PlatformError> {
+    imp::volume_file_system(root)
+}
+
 #[cfg(windows)]
 mod imp {
     use std::path::Path;
@@ -83,14 +89,31 @@ mod imp {
         Ok(size)
     }
 
-    pub fn volume_space(root: &Path) -> Result<(u64, u64), PlatformError> {
-        let folder = StorageFolder::GetFolderFromPathAsync(&winrt_path(root)?)
+    fn folder_properties(path: &Path) -> Result<StorageItemContentProperties, PlatformError> {
+        let folder = StorageFolder::GetFolderFromPathAsync(&winrt_path(path)?)
             .map_err(failed)?
             .join()
             .map_err(failed)?;
-        let properties = folder.Properties().map_err(failed)?;
+        folder.Properties().map_err(failed)
+    }
+
+    pub fn volume_space(root: &Path) -> Result<(u64, u64), PlatformError> {
+        let properties = folder_properties(root)?;
         let [capacity, free] = retrieve(&properties, ["System.Capacity", "System.FreeSpace"])?;
         Ok((capacity, free))
+    }
+
+    pub fn volume_file_system(root: &Path) -> Result<String, PlatformError> {
+        const NAME: &str = "System.Volume.FileSystem";
+        let map = retrieve_map(&folder_properties(root)?, &[NAME])?;
+        let value = lookup(&map, NAME)?;
+        match value.Type().map_err(failed)? {
+            PropertyType::String => value
+                .GetString()
+                .map(|text| text.to_string_lossy())
+                .map_err(failed),
+            other => Err(unexpected_type(NAME, other)),
+        }
     }
 
     /// Retrieves numeric properties by name, in the order asked for.
@@ -98,13 +121,7 @@ mod imp {
         properties: &StorageItemContentProperties,
         names: [&str; N],
     ) -> Result<[u64; N], PlatformError> {
-        let wanted: Vec<HSTRING> = names.iter().map(|&name| HSTRING::from(name)).collect();
-        let wanted = IIterable::<HSTRING>::from(wanted);
-        let map = properties
-            .RetrievePropertiesAsync(&wanted)
-            .map_err(failed)?
-            .join()
-            .map_err(failed)?;
+        let map = retrieve_map(properties, &names)?;
         let mut values = [0; N];
         for (value, name) in values.iter_mut().zip(names) {
             *value = lookup_u64(&map, name)?;
@@ -112,7 +129,30 @@ mod imp {
         Ok(values)
     }
 
-    fn lookup_u64(map: &IMap<HSTRING, IInspectable>, name: &str) -> Result<u64, PlatformError> {
+    fn retrieve_map(
+        properties: &StorageItemContentProperties,
+        names: &[&str],
+    ) -> Result<IMap<HSTRING, IInspectable>, PlatformError> {
+        let wanted: Vec<HSTRING> = names.iter().map(|&name| HSTRING::from(name)).collect();
+        let wanted = IIterable::<HSTRING>::from(wanted);
+        properties
+            .RetrievePropertiesAsync(&wanted)
+            .map_err(failed)?
+            .join()
+            .map_err(failed)
+    }
+
+    fn unexpected_type(name: &str, kind: PropertyType) -> PlatformError {
+        PlatformError::Malformed(format!(
+            "property {name} has unexpected type PropertyType({})",
+            kind.0
+        ))
+    }
+
+    fn lookup(
+        map: &IMap<HSTRING, IInspectable>,
+        name: &str,
+    ) -> Result<IPropertyValue, PlatformError> {
         let key = HSTRING::from(name);
         if !map.HasKey(&key).map_err(failed)? {
             return Err(PlatformError::Malformed(format!(
@@ -123,7 +163,7 @@ mod imp {
         let boxed = map.Lookup(&key).map_err(|error| {
             PlatformError::Malformed(format!("property {name} has no value: {error:?}"))
         })?;
-        let value: IPropertyValue = boxed.cast().map_err(|_| {
+        boxed.cast().map_err(|_| {
             let class = boxed
                 .GetRuntimeClassName()
                 .map(|class| class.to_string_lossy())
@@ -131,14 +171,15 @@ mod imp {
             PlatformError::Malformed(format!(
                 "property {name} is not a simple value (runtime class '{class}')"
             ))
-        })?;
+        })
+    }
+
+    fn lookup_u64(map: &IMap<HSTRING, IInspectable>, name: &str) -> Result<u64, PlatformError> {
+        let value = lookup(map, name)?;
         match value.Type().map_err(failed)? {
             PropertyType::UInt64 => value.GetUInt64().map_err(failed),
             PropertyType::UInt32 => value.GetUInt32().map(u64::from).map_err(failed),
-            other => Err(PlatformError::Malformed(format!(
-                "property {name} has unexpected type PropertyType({})",
-                other.0
-            ))),
+            other => Err(unexpected_type(name, other)),
         }
     }
 }
@@ -158,6 +199,10 @@ mod imp {
     }
 
     pub fn volume_space(_root: &Path) -> Result<(u64, u64), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
+    pub fn volume_file_system(_root: &Path) -> Result<String, PlatformError> {
         Err(PlatformError::Unsupported)
     }
 }

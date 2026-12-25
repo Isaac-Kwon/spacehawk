@@ -3,8 +3,9 @@
 //! Programs are started by absolute path from `System32`, with each argument passed
 //! separately; no shell string is ever assembled.
 //!
-//! The functions here run `fsutil`, which KICKOFF section 10 allows **for tests only**
-//! (including the feasibility checks). Application features must not call them.
+//! The functions here run `fsutil` or `cmd /C mklink`, which KICKOFF section 10 allows
+//! **for tests only** (including the feasibility checks). Application features must not
+//! call them.
 
 use std::path::Path;
 
@@ -34,6 +35,15 @@ pub fn deallocate_range(
     length: u64,
 ) -> Result<CommandOutput, PlatformError> {
     imp::deallocate_range(path, offset, length)
+}
+
+/// Creates the junction `link` pointing at the folder `target` with `mklink /J`.
+/// **For tests only** (KICKOFF section 10).
+///
+/// `mklink` is built into `cmd.exe`, which interprets its command line itself, so paths
+/// containing characters that `cmd.exe` treats specially are refused.
+pub fn make_junction(link: &Path, target: &Path) -> Result<CommandOutput, PlatformError> {
+    imp::make_junction(link, target)
 }
 
 #[cfg(windows)]
@@ -76,6 +86,44 @@ mod imp {
                 &length,
             ],
         )
+    }
+
+    pub fn make_junction(link: &Path, target: &Path) -> Result<CommandOutput, PlatformError> {
+        let link = mklink_path(link)?;
+        let target = mklink_path(target)?;
+        run(
+            "cmd.exe",
+            &[
+                // No AutoRun commands from the registry.
+                OsStr::new("/D"),
+                OsStr::new("/C"),
+                OsStr::new("mklink"),
+                OsStr::new("/J"),
+                link.as_os_str(),
+                target.as_os_str(),
+            ],
+        )
+    }
+
+    /// An absolute path without any character that `cmd.exe` would interpret, either as
+    /// an operator, an expansion or (in an unquoted argument) a separator.
+    pub(super) fn mklink_path(path: &Path) -> Result<PathBuf, PlatformError> {
+        // Rebuilding from the components turns `/` into `\`; `mklink` would read a `/`
+        // in an unquoted argument as the start of an option.
+        let path: PathBuf = absolute(path)?.components().collect();
+        let special = path
+            .as_os_str()
+            .as_encoded_bytes()
+            .iter()
+            .any(|byte| b"&|<>^%!\",;=".contains(byte));
+        if special {
+            Err(PlatformError::InvalidInput(format!(
+                "path has characters that cmd.exe would interpret: {}",
+                path.display()
+            )))
+        } else {
+            Ok(path)
+        }
     }
 
     /// An absolute path cannot be mistaken for an option by the program.
@@ -122,7 +170,7 @@ mod imp {
             .stdin(Stdio::null())
             .output()?;
         if !output.status.success() {
-            // fsutil writes its error messages to stdout.
+            // fsutil writes its error messages to stdout, mklink to stderr.
             let text = format!(
                 "{} {}",
                 String::from_utf8_lossy(&output.stdout).trim(),
@@ -160,12 +208,27 @@ mod imp {
     ) -> Result<CommandOutput, PlatformError> {
         Err(PlatformError::Unsupported)
     }
+
+    pub fn make_junction(_link: &Path, _target: &Path) -> Result<CommandOutput, PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
 }
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::imp::system32_program;
+    use super::imp::{mklink_path, system32_program};
     use std::ffi::OsString;
+    use std::path::Path;
+
+    #[test]
+    fn refuses_paths_that_cmd_would_interpret() {
+        assert!(mklink_path(Path::new(r"C:\Temp\a b (1)")).is_ok());
+        let slashes = mklink_path(Path::new("C:/Temp/a")).unwrap();
+        assert_eq!(slashes.as_os_str(), r"C:\Temp\a");
+        assert!(mklink_path(Path::new(r"C:\Temp\a&b")).is_err());
+        assert!(mklink_path(Path::new(r"C:\Temp\%TEMP%")).is_err());
+        assert!(mklink_path(Path::new("relative")).is_err());
+    }
 
     #[test]
     fn resolves_only_existing_programs_under_an_absolute_root() {
