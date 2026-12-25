@@ -14,8 +14,8 @@
     Administrator rights are not required to start this script: without them the
     boot-sector check reports SKIP by itself.
 
-    Note that the GUI checks move the mouse cursor and take screenshots of the primary
-    screen. Keep that in mind when running it on your own machine.
+    Note that the GUI checks move the mouse cursor, inject mouse input and take screenshots
+    of the primary screen. Keep that in mind when running it on your own machine.
 
 .EXAMPLE
     .\ci\run-feasibility.ps1 -BinDir target\release -OutDir feasibility-out -Drive C:
@@ -370,6 +370,9 @@ function Invoke-StandardRightsCheck([string]$Name) {
                 $reason = $verdict.Reason
             }
             else {
+                # Exit code 0 means runas started something, which then left no report
+                # (for example because the restricted token cannot write it).
+                if ($runasCode -eq 0) { $reason = 'no report appeared from the standard-rights process' }
                 $reason = "$reason (runas exit code $(Format-ExitCode $runasCode))"
             }
         }
@@ -497,6 +500,35 @@ try {
 catch {
     [void]$facts.Add("WindowsAppRuntime packages: could not be listed ($($_.Exception.Message))")
 }
+
+# Recycle Bin settings of this account. With NukeOnDelete or NoRecycleFiles set, Windows
+# deletes permanently, so a failing recycle check must be read together with these values.
+try {
+    $settings = New-Object System.Collections.ArrayList
+    $bitBucket = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket'
+    $keys = @()
+    if (Test-Path -LiteralPath $bitBucket) {
+        $keys = @(Get-Item -LiteralPath $bitBucket) + @(Get-ChildItem -LiteralPath $bitBucket -Recurse)
+    }
+    foreach ($key in $keys) {
+        foreach ($name in 'NukeOnDelete', 'UseGlobalSettings') {
+            $value = $key.GetValue($name)
+            if ($null -ne $value) { [void]$settings.Add("$($key.PSChildName) $name=$value") }
+        }
+    }
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        $policy = "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+        if (Test-Path -LiteralPath $policy) {
+            $value = (Get-Item -LiteralPath $policy).GetValue('NoRecycleFiles')
+            if ($null -ne $value) { [void]$settings.Add("$hive policy NoRecycleFiles=$value") }
+        }
+    }
+    if ($settings.Count -eq 0) { [void]$settings.Add('no values set') }
+    [void]$facts.Add("Recycle Bin settings: $($settings -join ', ')")
+}
+catch {
+    [void]$facts.Add("Recycle Bin settings: could not be read ($($_.Exception.Message))")
+}
 $facts | ForEach-Object { Write-Host $_ }
 
 # ---- Checks -------------------------------------------------------------------------
@@ -506,6 +538,12 @@ Invoke-CliCheck 'volume-props' @('feasibility', 'volume-props', $Drive)
 Invoke-CliCheck 'alloc-size' @('feasibility', 'alloc-size')
 Invoke-CliCheck 'recycle-elevated' @('feasibility', 'recycle')
 Invoke-StandardRightsCheck 'recycle-standard'
+# The same check in two more places. In CI run 51766080030 the file in %TEMP% was deleted
+# without a Recycle Bin record. Windows may treat a folder below the application data
+# directories differently from an ordinary user folder, and every volume has its own
+# Recycle Bin, so the location is varied to find out what decides the outcome.
+Invoke-CliCheck 'recycle-profile' @('feasibility', 'recycle', '--dir', $env:USERPROFILE)
+Invoke-CliCheck 'recycle-outdir' @('feasibility', 'recycle', '--dir', $OutDir)
 Invoke-GuiCheck 'virtual-list' 'examples\feas_virtual_list.exe' @() 30000
 Invoke-GuiCheck 'bitmap-4k' 'examples\feas_bitmap_4k.exe' @('--require-pointer') 30000
 Invoke-SmokeCheck 'spacehawk-smoke' 'spacehawk.exe'

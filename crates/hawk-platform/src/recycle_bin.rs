@@ -193,6 +193,88 @@ pub fn find_entry_in(
     Ok(newest)
 }
 
+/// One recycled item seen by [`survey`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyedItem {
+    /// `FILETIME`: 100 ns intervals since 1601-01-01 UTC.
+    pub deletion_time: u64,
+    /// The recorded original path, with invalid UTF-16 replaced. For display only.
+    pub original_path: String,
+}
+
+/// What a read-only look at a `$Recycle.Bin` directory found. It is a diagnostic: it
+/// tells "the Recycle Bin is missing or unreadable" apart from "the item is not in it".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BinSurvey {
+    /// Whether `$Recycle.Bin` exists and could be listed.
+    pub bin_listed: bool,
+    /// Per-user directories found.
+    pub user_dirs: usize,
+    /// Per-user directories that could be listed (normally only the caller's own).
+    pub readable_user_dirs: usize,
+    /// `$I` files seen in the readable directories.
+    pub index_files: usize,
+    /// `$I` files that could be read and parsed.
+    pub parsed_index_files: usize,
+    /// The most recently deleted items, newest first, at most as many as asked for.
+    pub newest: Vec<SurveyedItem>,
+}
+
+/// Surveys the Recycle Bin of `drive`, keeping the `keep` most recently deleted items.
+pub fn survey(drive: DriveLetter, keep: usize) -> BinSurvey {
+    survey_in(&drive.root().join("$Recycle.Bin"), keep)
+}
+
+/// [`survey`] for an explicit `$Recycle.Bin` directory.
+pub fn survey_in(bin: &Path, keep: usize) -> BinSurvey {
+    let mut survey = BinSurvey::default();
+    let Ok(users) = fs::read_dir(bin) else {
+        return survey;
+    };
+    survey.bin_listed = true;
+    // The list is cut back whenever it grows past this, so that a huge Recycle Bin
+    // cannot make it grow without bound.
+    let trim_at = keep.saturating_mul(2).max(64);
+    for user in users.flatten() {
+        if !user.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        survey.user_dirs += 1;
+        let Ok(items) = fs::read_dir(user.path()) else {
+            continue;
+        };
+        survey.readable_user_dirs += 1;
+        for item in items.flatten() {
+            let is_index = item
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("$I"));
+            if !is_index {
+                continue;
+            }
+            survey.index_files += 1;
+            let Ok(record) = read_index(&item.path()) else {
+                continue;
+            };
+            survey.parsed_index_files += 1;
+            survey.newest.push(SurveyedItem {
+                deletion_time: record.deletion_time,
+                original_path: String::from_utf16_lossy(&record.original_path),
+            });
+            if survey.newest.len() > trim_at {
+                keep_newest(&mut survey.newest, keep);
+            }
+        }
+    }
+    keep_newest(&mut survey.newest, keep);
+    survey
+}
+
+fn keep_newest(items: &mut Vec<SurveyedItem>, keep: usize) {
+    items.sort_by_key(|item| std::cmp::Reverse(item.deletion_time));
+    items.truncate(keep);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +356,34 @@ mod tests {
         assert_eq!(found.index_path, user.join("$Inew.txt"));
         assert_eq!(found.data_path, user.join("$Rnew.txt"));
         assert_eq!(missing.expect("search"), None);
+    }
+
+    #[test]
+    fn surveys_a_bin() {
+        let bin =
+            std::env::temp_dir().join(format!("spacehawk-bin-survey-test-{}", std::process::id()));
+        let user = bin.join("S-1-5-21-1");
+        fs::create_dir_all(&user).expect("create bin");
+        fs::create_dir_all(bin.join("S-1-5-21-2")).expect("second user");
+        fs::write(bin.join("desktop.ini"), b"not a user directory").expect("stray file");
+        fs::write(user.join("$Iold.txt"), v2(r"C:\Temp\old.txt", 1, 10)).expect("old");
+        fs::write(user.join("$Inew.txt"), v2(r"C:\Temp\new.txt", 2, 30)).expect("new");
+        fs::write(user.join("$Imid.txt"), v2(r"C:\Temp\mid.txt", 3, 20)).expect("mid");
+        fs::write(user.join("$Ibad.txt"), [1, 2, 3]).expect("bad");
+        fs::write(user.join("$Rnew.txt"), b"data, not an index").expect("data");
+        let survey = survey_in(&bin, 2);
+        let missing = survey_in(&bin.join("does-not-exist"), 2);
+        fs::remove_dir_all(&bin).expect("remove bin");
+
+        assert!(survey.bin_listed);
+        assert_eq!((survey.user_dirs, survey.readable_user_dirs), (2, 2));
+        assert_eq!((survey.index_files, survey.parsed_index_files), (4, 3));
+        let newest: Vec<&str> = survey
+            .newest
+            .iter()
+            .map(|item| item.original_path.as_str())
+            .collect();
+        assert_eq!(newest, [r"C:\Temp\new.txt", r"C:\Temp\mid.txt"]);
+        assert_eq!(missing, BinSurvey::default());
     }
 }
