@@ -8,6 +8,7 @@
 //! open raw volumes. Every public function exists on every platform; Windows-only ones
 //! return [`PlatformError::Unsupported`] elsewhere.
 
+pub mod app_files;
 pub mod clipboard;
 pub mod drive;
 pub mod drives;

@@ -22,6 +22,15 @@ pub enum Tile {
     Unexplained,
 }
 
+/// What the colours of files mean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorBy {
+    #[default]
+    Extension,
+    /// How long ago a file was modified, seen from `now` (FILETIME ticks).
+    Age { now: u64 },
+}
+
 /// Everything that decides how a [`Treemap`] of a given tree looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapOptions {
@@ -36,6 +45,8 @@ pub struct MapOptions {
     pub unexplained: u64,
     /// Colours for a dark theme.
     pub dark: bool,
+    /// What the colours of files mean.
+    pub color: ColorBy,
 }
 
 /// Presents a [`Tree`] to [`layout`](crate::layout()).
@@ -372,6 +383,7 @@ mod tests {
             free: 0,
             unexplained: 0,
             dark: true,
+            color: ColorBy::default(),
         };
         let map = Treemap::build(&tree, options, &|| false).expect("not cancelled");
         let shares = map.shares(&tree, "log", &|| false).expect("not cancelled");

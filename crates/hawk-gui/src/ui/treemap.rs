@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hawk_model::{NodeId, NodeKind, Tree};
-use hawk_treemap::{MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
+use hawk_treemap::{ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
 use windows_canvas::{
     Bitmap, Canvas, ColorF, DrawContext, GpuDevice, Invalidator, Rect, Result, Vector2,
 };
@@ -719,6 +719,7 @@ impl TreemapView {
                 free: extra(input.free),
                 unexplained: extra(input.unexplained),
                 dark: input.dark,
+                color: ColorBy::Extension,
             },
         };
         if let Some((running, task)) = &self.drawing {

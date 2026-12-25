@@ -26,25 +26,25 @@ use crate::app::view::{
 };
 
 // Where the space runs out, the logical size goes before the number of files and the time.
-const PERCENT: Room = Room::new(100.0, 78.0, 0);
-const ALLOCATED: Room = Room::new(92.0, 86.0, 0);
-const LOGICAL: Room = Room::new(80.0, 72.0, 3);
-const FILES: Room = Room::new(68.0, 60.0, 2);
-const MODIFIED: Room = Room::new(116.0, 96.0, 1);
+pub(super) const PERCENT: Room = Room::new(100.0, 78.0, 0);
+pub(super) const ALLOCATED: Room = Room::new(92.0, 86.0, 0);
+pub(super) const LOGICAL: Room = Room::new(80.0, 72.0, 3);
+pub(super) const FILES: Room = Room::new(68.0, 60.0, 2);
+pub(super) const MODIFIED: Room = Room::new(116.0, 96.0, 1);
 /// The share of the names in the folder tree.
 const TREE_NAMES: f64 = 0.41;
 /// Useless when narrow, and the bottom bar shows the path of the selected file anyway.
 const FOLDER: Room = Room::new(300.0, 180.0, 4);
 
 /// Rows with a revision that moves only when the data behind them does.
-struct Cached {
+pub(super) struct Cached {
     stamp: Option<(u64, usize, Lang)>,
-    revision: u64,
-    rows: Rc<dyn Rows>,
+    pub(super) revision: u64,
+    pub(super) rows: Rc<dyn Rows>,
 }
 
 impl Cached {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             stamp: None,
             revision: 0,
@@ -54,7 +54,11 @@ impl Cached {
 
     /// The address of shared data in the stamp is safe to compare: the rows keep the data
     /// alive, so nothing else can have the same address meanwhile.
-    fn renew(&mut self, stamp: (u64, usize, Lang), rows: impl FnOnce() -> Rc<dyn Rows>) -> bool {
+    pub(super) fn renew(
+        &mut self,
+        stamp: (u64, usize, Lang),
+        rows: impl FnOnce() -> Rc<dyn Rows>,
+    ) -> bool {
         if self.stamp == Some(stamp) {
             return false;
         }
@@ -65,7 +69,7 @@ impl Cached {
     }
 }
 
-fn address<T>(data: &Arc<Vec<T>>) -> usize {
+pub(super) fn address<T>(data: &Arc<Vec<T>>) -> usize {
     Arc::as_ptr(data).addr()
 }
 
@@ -174,7 +178,7 @@ impl Sources {
     }
 }
 
-struct NoRows;
+pub(super) struct NoRows;
 
 impl Rows for NoRows {
     fn count(&self) -> usize {
@@ -191,7 +195,7 @@ impl Rows for NoRows {
 }
 
 /// Stands in for a row that does not exist, which the list never asks for.
-fn blank() -> RowContent {
+pub(super) fn blank() -> RowContent {
     RowContent {
         in_tree: false,
         depth: 0,
@@ -206,7 +210,7 @@ fn blank() -> RowContent {
     }
 }
 
-fn index_key(index: usize) -> u32 {
+pub(super) fn index_key(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
@@ -256,7 +260,7 @@ impl Rows for TreeSource {
 }
 
 /// A name or path with what is special about the entry in words, for a tooltip.
-fn with_marks(name: &str, lang: Lang, flags: NodeFlags) -> String {
+pub(super) fn with_marks(name: &str, lang: Lang, flags: NodeFlags) -> String {
     match marks_text(lang, flags) {
         Some(marks) => format!("{name}\n{marks}"),
         None => name.to_string(),
@@ -420,7 +424,7 @@ impl Rows for HintSource {
     }
 }
 
-fn plain(lang: Lang, title: Text, room: Option<Room>) -> Column {
+pub(super) fn plain(lang: Lang, title: Text, room: Option<Room>) -> Column {
     let is_text = room.is_none() || title == Text::ColumnPath;
     let title = t(lang, title);
     Column {
@@ -467,18 +471,18 @@ fn tree_columns(state: &AppState) -> Vec<Column> {
 }
 
 /// The parts of a list that differ between the four.
-struct Parts {
-    name: Text,
-    empty: String,
-    columns: Vec<Column>,
-    name_room: NameRoom,
-    selected: Option<usize>,
-    reveal: u64,
-    menu: Menu,
-    on_event: Callback<ListEvent>,
+pub(super) struct Parts {
+    pub(super) name: Text,
+    pub(super) empty: String,
+    pub(super) columns: Vec<Column>,
+    pub(super) name_room: NameRoom,
+    pub(super) selected: Option<usize>,
+    pub(super) reveal: u64,
+    pub(super) menu: Menu,
+    pub(super) on_event: Callback<ListEvent>,
 }
 
-fn input(lang: Lang, source: &Cached, epoch: u64, parts: Parts) -> ListInput {
+pub(super) fn input(lang: Lang, source: &Cached, epoch: u64, parts: Parts) -> ListInput {
     ListInput {
         name: t(lang, parts.name).to_string(),
         empty_text: parts.empty,

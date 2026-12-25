@@ -5,14 +5,18 @@
 mod args;
 mod bench;
 mod bench_treemap;
+mod builds_cmd;
 mod check_sizes;
 mod compare;
+mod diff_cmd;
 mod export_cmd;
 mod feasibility;
 mod hints_cmd;
+mod old_cmd;
 mod reconcile_cmd;
 mod report;
 mod scan_cmd;
+mod snapshot_cmd;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -41,6 +45,10 @@ fn main() -> ExitCode {
         Ok(Command::Reconcile { drive, report }) => reconcile_cmd::run(drive, report.as_deref()),
         Ok(Command::Export(arguments)) => export_cmd::run(&arguments),
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
+        Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
+        Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),
+        Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
+        Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments),
         Ok(Command::BenchSynthetic { files, seed }) => bench::run(files, seed),
         Ok(Command::BenchTreemap(arguments)) => bench_treemap::run(&arguments),
         Err(message) => {

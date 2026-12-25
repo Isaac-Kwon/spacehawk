@@ -1,7 +1,10 @@
 //! The interface: components of `windows-reactor` that show [`AppState`](crate::app::state)
 //! and turn input into its actions.
 
+mod basket;
+mod changes;
 mod chrome;
+mod cleanup;
 mod dialogs;
 mod keys;
 mod list;

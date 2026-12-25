@@ -11,14 +11,16 @@
 //! The layout is the squarified treemap of Bruls, Huizing and van Wijk, "Squarified
 //! Treemaps" (2000). Nothing here uses recursion, so arbitrarily deep trees are safe.
 
+mod age;
 mod color;
 mod index;
 mod layout;
 mod map;
 mod render;
 
+pub use age::AgeBand;
 pub use color::{extension_color, extension_of};
 pub use index::HitIndex;
 pub use layout::{Item, LayoutOptions, Rect, TreeSource, hit_test, layout, layout_until};
-pub use map::{MapOptions, ModelSource, Tile, Treemap, zoom_step};
+pub use map::{ColorBy, MapOptions, ModelSource, Tile, Treemap, zoom_step};
 pub use render::{Fill, MAX_BITMAP_BYTES, render_bgra, render_shaded, render_veil};

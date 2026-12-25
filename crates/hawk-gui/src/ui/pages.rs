@@ -10,16 +10,19 @@ use super::keys::ListKey;
 use super::list::RowList;
 use super::root::{Message, Root, Ui};
 use super::treemap::{TreemapInput, TreemapView};
+use super::{basket, changes, cleanup};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
 
 const HELP_HEIGHT: f64 = 84.0;
 
-const TABS: [(Tab, Text); 4] = [
+const TABS: [(Tab, Text); 6] = [
     (Tab::Extensions, Text::Extensions),
     (Tab::LargeFiles, Text::LargeFiles),
-    (Tab::Hints, Text::Hints),
+    (Tab::Hints, Text::CleanupTab),
+    (Tab::Basket, Text::Basket),
+    (Tab::Changes, Text::Changes),
     (Tab::Reconciliation, Text::Reconciliation),
 ];
 
@@ -50,7 +53,9 @@ pub(crate) fn tabs(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Gr
             component::<RowList>("extensions", ui.sources.extensions(state, context)).into()
         }
         Tab::LargeFiles => component::<RowList>("files", ui.sources.files(state, context)).into(),
-        Tab::Hints => hints(state, ui, context),
+        Tab::Hints => cleanup::page(state, ui, context),
+        Tab::Basket => basket::page(state, ui, context),
+        Tab::Changes => changes::page(state, ui, context),
         Tab::Reconciliation => usage(state, context),
     };
     Grid::new()
@@ -58,7 +63,7 @@ pub(crate) fn tabs(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Gr
         .children((bar, Border::new().grid_row(1).content(page)))
 }
 
-fn hints(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
+pub(super) fn hints(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
     let lang = state.lang;
     let help = ui
         .sources

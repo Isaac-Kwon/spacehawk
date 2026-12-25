@@ -19,6 +19,9 @@ use hawk_platform::fs::wide_to_os;
 use hawk_scan::reconcile::Reconciliation;
 use hawk_scan::{CancelToken, Skipped};
 
+use super::basket::{Basket, BasketAction};
+use super::changes::{Changes, ChangesAction, ChangesEffect};
+use super::cleanup::{Cleanup, CleanupAction, CleanupEffect};
 use super::i18n::{Lang, Text};
 use super::input::{DayEdge, ScanTarget, parse_date, parse_size};
 use super::rows::{
@@ -310,8 +313,12 @@ pub(crate) enum Tab {
     Extensions,
     /// The largest files.
     LargeFiles,
-    /// Cleanup hints.
+    /// Cleanup hints, old files and build output.
     Hints,
+    /// Entries collected for deletion.
+    Basket,
+    /// Snapshots and what has changed.
+    Changes,
     /// The breakdown of the used space.
     Reconciliation,
 }
@@ -402,7 +409,7 @@ pub(crate) struct Notice {
 }
 
 impl Notice {
-    fn info(text: Text, values: Vec<String>) -> Self {
+    pub(crate) fn info(text: Text, values: Vec<String>) -> Self {
         Self {
             text,
             values,
@@ -483,8 +490,10 @@ pub(crate) enum Work {
     Adopt(u64),
     /// Building rows.
     Rows,
-    /// Finding large files or hints.
+    /// Finding large files, hints and the like.
     Lists,
+    /// Snapshots.
+    Snapshots,
     /// Preparing a deletion.
     Plan,
     /// Deleting.
@@ -548,6 +557,14 @@ pub(crate) enum Action {
     ClearFilter,
     /// Shows a tab.
     ShowTab(Tab),
+    /// About the basket.
+    Basket(BasketAction),
+    /// About old files and build output.
+    Cleanup(CleanupAction),
+    /// About snapshots.
+    Changes(ChangesAction),
+    /// Colours the treemap by age instead of extension.
+    SetTreemapAge(bool),
     /// `Ctrl+C`: copies the path of the selected entry.
     CopyPath,
     /// Shows the selected entry in File Explorer.
@@ -780,6 +797,10 @@ pub(crate) enum Effect {
         /// The tree.
         tree: Arc<Tree>,
     },
+    /// Finds old files and build output.
+    Cleanup(CleanupEffect),
+    /// Lists, saves or compares snapshots.
+    Changes(ChangesEffect),
     /// Collects what a deletion would do, without touching the disk.
     PlanDelete {
         /// To be returned.
@@ -906,6 +927,14 @@ pub(crate) struct AppState {
     pub(crate) show_unexplained: bool,
     /// The cleanup hints.
     pub(crate) hints: Arc<Vec<HintGroup>>,
+    /// Entries collected for deletion.
+    pub(crate) basket: Basket,
+    /// Old files and build output.
+    pub(crate) cleanup: Cleanup,
+    /// Snapshots and what has changed.
+    pub(crate) changes: Changes,
+    /// Whether the treemap shows ages instead of extensions.
+    pub(crate) treemap_age: bool,
     /// The visible tab.
     pub(crate) tab: Tab,
     /// The open dialog.
@@ -961,6 +990,10 @@ impl AppState {
             extensions: Arc::default(),
             reconciliation_stale: false,
             hints: Arc::default(),
+            basket: Basket::default(),
+            cleanup: Cleanup::default(),
+            changes: Changes::default(),
+            treemap_age: false,
             tab: Tab::Extensions,
             dialog: None,
             notice: None,
@@ -1041,6 +1074,13 @@ impl AppState {
             }
             Action::ShowTab(tab) => {
                 self.tab = tab;
+                Vec::new()
+            }
+            Action::Basket(action) => self.basket_action(action),
+            Action::Cleanup(action) => self.cleanup_action(action),
+            Action::Changes(action) => self.changes_action(action),
+            Action::SetTreemapAge(show) => {
+                self.treemap_age = show;
                 Vec::new()
             }
             Action::CopyPath => match self.selected_path_wide() {
@@ -1344,19 +1384,19 @@ impl AppState {
         if is_folder { Some(id) } else { tree.parent(id) }
     }
 
-    fn fail(&mut self, failure: Failure) -> Vec<Effect> {
+    pub(crate) fn fail(&mut self, failure: Failure) -> Vec<Effect> {
         self.notice = Some(failure.into());
         Vec::new()
     }
 
-    fn wait_for_scan(&mut self) -> Vec<Effect> {
+    pub(crate) fn wait_for_scan(&mut self) -> Vec<Effect> {
         if self.is_busy() {
             self.notice = Some(Notice::info(Text::WaitForScan, Vec::new()));
         }
         Vec::new()
     }
 
-    fn save_settings(&mut self) -> Vec<Effect> {
+    pub(crate) fn save_settings(&mut self) -> Vec<Effect> {
         self.settings.show_free = self.show_free;
         self.settings.show_unexplained = self.show_unexplained;
         vec![Effect::SaveSettings {
@@ -1511,6 +1551,10 @@ impl AppState {
         self.hints = Arc::default();
         self.reconciliation_stale = false;
         self.scroll_to = None;
+        self.basket_tree_changed();
+        // Without a tree there is nothing to look for.
+        self.cleanup_tree_changed();
+        self.changes_tree_changed();
     }
 
     fn cancel_scan(&mut self) -> Vec<Effect> {
@@ -1702,6 +1746,7 @@ impl AppState {
         self.hovered = None;
         self.large_files = derived.large_files;
         self.extensions = derived.extensions;
+        self.basket_tree_changed();
         // A plan made from the old tree would name the wrong entries.
         if matches!(
             self.dialog,
@@ -1739,6 +1784,8 @@ impl AppState {
             tree_revision: self.tree_revision,
             tree: adopting.tree,
         });
+        effects.extend(self.cleanup_tree_changed());
+        effects.extend(self.changes_tree_changed());
         effects
     }
 
@@ -1947,7 +1994,12 @@ impl AppState {
     // Deleting and exporting.
 
     fn request_delete(&mut self, how: How) -> Vec<Effect> {
-        let (Some(tree), Some(selected)) = (self.tree.clone(), self.selected) else {
+        self.request_delete_of(self.selected.into_iter().collect(), how)
+    }
+
+    /// Asks before deleting these entries of the current tree.
+    pub(crate) fn request_delete_of(&mut self, nodes: Vec<NodeId>, how: How) -> Vec<Effect> {
+        let Some(tree) = self.tree.clone().filter(|_| !nodes.is_empty()) else {
             return Vec::new();
         };
         if self.dialog.is_some() {
@@ -1956,15 +2008,17 @@ impl AppState {
         if self.is_busy() {
             return self.wait_for_scan();
         }
-        let is_drive = tree.is_joined() && tree.parent(selected) == Some(tree.root());
-        if selected == tree.root() || is_drive {
+        let is_top = |&node: &NodeId| {
+            node == tree.root() || (tree.is_joined() && tree.parent(node) == Some(tree.root()))
+        };
+        if nodes.iter().any(is_top) {
             return self.fail(Failure::new(Text::CannotDeleteRoot, ""));
         }
         vec![Effect::PlanDelete {
             latest: self.plan_requests.next(),
             tree_revision: self.tree_revision,
             tree,
-            nodes: vec![selected],
+            nodes,
             how,
         }]
     }
@@ -2097,6 +2151,11 @@ impl AppState {
                 Text::InternalError
             }
             Work::Lists | Work::Plan | Work::Shell => Text::InternalError,
+            Work::Snapshots => {
+                self.changes.saving = false;
+                self.changes.comparing = false;
+                Text::InternalError
+            }
             Work::Delete => {
                 self.deleting = None;
                 self.reconciliation_stale = true;

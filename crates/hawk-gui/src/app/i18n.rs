@@ -126,6 +126,10 @@ texts! {
     Extensions: "확장자", "Extensions";
     LargeFiles: "큰 파일", "Large files";
     Hints: "정리 힌트", "Cleanup hints";
+    CleanupTab: "정리", "Clean up";
+    Basket: "바구니", "Basket";
+    AddToBasket: "바구니에 담기", "Add to basket";
+    Changes: "변화", "Changes";
     Reconciliation: "사용 공간 분석", "Used space";
     Treemap: "트리맵", "Treemap";
     TreemapFailed: "트리맵을 그릴 수 없습니다.", "The treemap cannot be drawn.";

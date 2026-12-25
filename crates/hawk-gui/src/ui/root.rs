@@ -9,7 +9,10 @@ use hawk_actions::How;
 use hawk_platform::DriveLetter;
 use windows_reactor::*;
 
+use super::basket::{BasketMessage, BasketSource};
+use super::changes::{ChangesMessage, ChangesSource};
 use super::chrome::{self, Command, command_action};
+use super::cleanup::{CleanupMessage, CleanupSource};
 use super::dialogs::{self, DialogKind, chosen_target, language_action, theme_action};
 use super::keys::{ListKey, is_refresh, moved};
 use super::list::ListEvent;
@@ -54,6 +57,9 @@ pub(crate) enum Message {
     Extensions(ListEvent),
     Files(ListEvent),
     Hints(ListEvent),
+    Basket(BasketMessage),
+    Cleanup(CleanupMessage),
+    Changes(ChangesMessage),
     Map(TreemapEvent),
     MapKey(ListKey),
     Menu(Key),
@@ -83,6 +89,9 @@ pub(crate) enum Message {
 /// What only the interface needs to know.
 pub(crate) struct Ui {
     pub(crate) sources: Sources,
+    pub(crate) basket: BasketSource,
+    pub(crate) cleanup: CleanupSource,
+    pub(crate) changes: ChangesSource,
     pub(crate) split: Split,
     pub(crate) dark: bool,
     pub(crate) target_text: String,
@@ -96,8 +105,8 @@ pub(crate) struct Ui {
 }
 
 pub(crate) struct Root {
-    state: AppState,
-    ui: Ui,
+    pub(super) state: AppState,
+    pub(super) ui: Ui,
     smoke: Option<Smoke>,
     /// Dropping it would stop the test mode.
     timer: Option<ComponentTimer>,
@@ -108,7 +117,7 @@ pub(crate) struct Root {
 }
 
 impl Root {
-    fn act(&mut self, action: Action, context: &ComponentContext<Self>) {
+    pub(super) fn act(&mut self, action: Action, context: &ComponentContext<Self>) {
         let target = self.state.target.clone();
         let effects = self.state.handle(action);
         self.start(effects, context);
@@ -119,6 +128,9 @@ impl Root {
         }
         self.prepare_dialog();
         self.ui.sources.refresh(&self.state);
+        self.ui.basket.refresh(&self.state);
+        self.ui.cleanup.refresh(&self.state);
+        self.ui.changes.refresh(&self.state);
     }
 
     fn start(&mut self, effects: Vec<Effect>, context: &ComponentContext<Self>) {
@@ -157,7 +169,7 @@ impl Root {
         }
     }
 
-    fn key(&mut self, key: ListKey, context: &ComponentContext<Self>) {
+    pub(super) fn key(&mut self, key: ListKey, context: &ComponentContext<Self>) {
         let action = match key {
             ListKey::GoUp => Action::GoUp,
             ListKey::CopyPath => Action::CopyPath,
@@ -399,6 +411,9 @@ impl Component for Root {
             state,
             ui: Ui {
                 sources: Sources::new(),
+                basket: BasketSource::new(),
+                cleanup: CleanupSource::new(),
+                changes: ChangesSource::new(),
                 split,
                 dark: false,
                 target_text,
@@ -432,6 +447,9 @@ impl Component for Root {
             Message::Extensions(event) => self.extension_event(event, context),
             Message::Files(event) => self.file_event(event, context),
             Message::Hints(event) => self.hint_event(event, context),
+            Message::Basket(message) => self.basket_event(message, context),
+            Message::Cleanup(message) => self.cleanup_event(message, context),
+            Message::Changes(message) => self.changes_event(message, context),
             Message::Map(event) => self.map_event(event, context),
             Message::MapKey(key) => self.key(key, context),
             Message::Menu(key) => {

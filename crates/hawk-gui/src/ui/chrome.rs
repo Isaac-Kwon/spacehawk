@@ -4,6 +4,7 @@ use hawk_actions::How;
 use windows_reactor::*;
 
 use super::root::{Message, Root, Ui};
+use crate::app::basket::BasketAction;
 use crate::app::i18n::{Text, t};
 use crate::app::state::{Action, AppState, ExportFormat, FilterField, ScanPhase, SimpleDialog};
 use crate::app::view::{notice_text, selection_text, status_text, usage_summary};
@@ -19,6 +20,7 @@ pub(crate) enum Command {
     ZoomReset,
     RefreshSelected,
     RefreshAll,
+    AddToBasket,
     Recycle,
     Permanent,
     ExportCsv,
@@ -28,7 +30,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::ShowInExplorer,
         Self::CopyPath,
         Self::OpenTerminal,
@@ -37,6 +39,7 @@ impl Command {
         Self::ZoomReset,
         Self::RefreshSelected,
         Self::RefreshAll,
+        Self::AddToBasket,
         Self::Recycle,
         Self::Permanent,
         Self::ExportCsv,
@@ -55,6 +58,7 @@ impl Command {
             Self::ZoomReset => ("zoom-reset", Text::ZoomReset),
             Self::RefreshSelected => ("refresh-selected", Text::RefreshSelected),
             Self::RefreshAll => ("refresh-all", Text::RefreshAll),
+            Self::AddToBasket => ("basket", Text::AddToBasket),
             Self::Recycle => ("recycle", Text::MoveToRecycleBin),
             Self::Permanent => ("permanent", Text::DeletePermanently),
             Self::ExportCsv => ("export-csv", Text::ExportCsv),
@@ -99,6 +103,7 @@ pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext
             Command::ZoomReset.item(state, true),
             Command::RefreshSelected.item(state, quiet),
             MenuItem::separator("line-2"),
+            Command::AddToBasket.item(state, on_entry && state.tree.is_some()),
             Command::Recycle.item(state, quiet),
             Command::Permanent.item(state, quiet),
         ],
@@ -438,6 +443,7 @@ pub(crate) fn command_action(command: Command, state: &AppState) -> Option<Actio
         Command::ZoomReset => Action::ZoomReset,
         Command::RefreshSelected => Action::RefreshSelected,
         Command::RefreshAll => Action::RefreshAll,
+        Command::AddToBasket => Action::Basket(BasketAction::AddSelected),
         Command::Recycle => Action::RequestDelete(How::Recycle),
         Command::Permanent => Action::RequestDelete(How::Permanent),
         Command::ExportCsv => Action::RequestExport(ExportFormat::Csv),

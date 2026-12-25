@@ -25,6 +25,7 @@ use windows_reactor::WindowSize;
 
 use super::list::{ListEvent, ROWS_BUILT};
 use super::root::Message;
+use crate::app::changes::ChangesEffect;
 use crate::app::i18n::Lang;
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
@@ -296,6 +297,8 @@ impl Smoke {
                 | Effect::BuildRows { .. }
                 | Effect::FindLargeFiles { .. }
                 | Effect::FindHints { .. }
+                | Effect::Cleanup(_)
+                | Effect::Changes(ChangesEffect::List { .. } | ChangesEffect::Compare { .. })
         ) || (self.may_plan && matches!(effect, Effect::PlanDelete { .. }));
         if !reads_only {
             self.effects_refused += 1;

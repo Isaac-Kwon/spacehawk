@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use hawk_platform::DriveLetter;
 
+use crate::{builds_cmd, diff_cmd, old_cmd, snapshot_cmd};
+
 pub const USAGE: &str = "\
 usage:
   hawk help | --help
@@ -14,6 +16,10 @@ usage:
   hawk reconcile <DRIVE> [--report <path>]
   hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
   hawk hints <PATH>
+  hawk old <PATH> [--days <N>] [--top <N>]
+  hawk builds <PATH> [--top <N>]
+  hawk snapshot <PATH> --out <file> [--force]
+  hawk diff <OLD> <NEW> [--depth <N>] [--top <N>]
   hawk bench synthetic [--files <N>] [--seed <S>]
   hawk bench treemap [--files <N>] [--seed <S>] [--width <PX>] [--height <PX>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
@@ -28,6 +34,9 @@ walked otherwise; --mft and --walk allow only one of the two.
 compare scans a drive in both ways and explains the differences
 export replaces an existing file only with --force
 hints lists data that is often worth cleaning up; it never deletes anything
+old lists files and folders in which nothing was modified for N days (default 365)
+builds lists build output by project; it never deletes anything
+snapshot saves a scan; diff compares two of them, or a snapshot with a folder to scan now
 exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP
 ";
 
@@ -127,6 +136,10 @@ pub enum Command {
     Hints {
         path: PathBuf,
     },
+    Old(old_cmd::Args),
+    Builds(builds_cmd::Args),
+    Snapshot(snapshot_cmd::Args),
+    Diff(diff_cmd::Args),
     BenchSynthetic {
         files: u32,
         seed: u64,
@@ -157,6 +170,10 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "reconcile" => reconcile(rest),
         [name, rest @ ..] if name == "export" => export(rest),
         [name, rest @ ..] if name == "hints" => hints(rest),
+        [name, rest @ ..] if name == "old" => old_cmd::parse(rest).map(Command::Old),
+        [name, rest @ ..] if name == "builds" => builds_cmd::parse(rest).map(Command::Builds),
+        [name, rest @ ..] if name == "snapshot" => snapshot_cmd::parse(rest).map(Command::Snapshot),
+        [name, rest @ ..] if name == "diff" => diff_cmd::parse(rest).map(Command::Diff),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [group, name, rest @ ..] if group == "bench" && name == "treemap" => bench_treemap(rest),
         [] => Err("missing command".to_string()),

@@ -53,6 +53,7 @@ fn measure(arguments: &TreemapArgs, report: &mut Report) -> Result<(), String> {
         free: total / 10,
         unexplained: total / 100,
         dark: true,
+        color: Default::default(),
     };
 
     let started = Instant::now();

@@ -17,6 +17,7 @@ fn options(zoom: NodeId) -> MapOptions {
         free: 0,
         unexplained: 0,
         dark: false,
+        color: Default::default(),
     }
 }
 

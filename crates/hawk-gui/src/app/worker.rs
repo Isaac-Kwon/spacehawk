@@ -36,6 +36,7 @@ use super::state::{
     Accuracy, Action, Derived, Effect, ExportFormat, Failure, LARGE_FILE_LIMIT, Latest,
     PartSummary, Receipt, ScanOutput, ScanProgress, SubtreeOutput, VolumeAccess, Work, is_gone,
 };
+use super::{changes, cleanup};
 
 /// Time between two reports of the counters.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -278,7 +279,10 @@ fn work_of(effect: &Effect) -> Work {
         }
         Effect::Adopt { ticket, .. } => Work::Adopt(*ticket),
         Effect::BuildRows { .. } => Work::Rows,
-        Effect::FindLargeFiles { .. } | Effect::FindHints { .. } => Work::Lists,
+        Effect::FindLargeFiles { .. } | Effect::FindHints { .. } | Effect::Cleanup(_) => {
+            Work::Lists
+        }
+        Effect::Changes(_) => Work::Snapshots,
         Effect::PlanDelete { .. } => Work::Plan,
         Effect::Delete { .. } => Work::Delete,
         Effect::SuggestExport(_) | Effect::Export { .. } => Work::Export,
@@ -395,6 +399,8 @@ fn perform<B: Backend>(backend: &B, effect: Effect, emitter: &Emitter) {
             tree_revision,
             hints: Arc::new(find_hints(&tree)),
         }),
+        Effect::Cleanup(effect) => cleanup::perform(effect, &|action| emitter.send(action)),
+        Effect::Changes(effect) => changes::perform(effect, &|action| emitter.send(action)),
         Effect::PlanDelete {
             latest,
             tree_revision,
@@ -453,7 +459,7 @@ fn perform<B: Backend>(backend: &B, effect: Effect, emitter: &Emitter) {
 }
 
 /// Waits a moment and tells whether the request is still the newest.
-fn settled(latest: &Latest) -> bool {
+pub(crate) fn settled(latest: &Latest) -> bool {
     if latest.is_current() {
         thread::sleep(SETTLE_TIME);
     }
