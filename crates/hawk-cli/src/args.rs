@@ -12,6 +12,8 @@ usage:
   hawk compare <DRIVE> [--top <N>] [--report <path>]
   hawk check-sizes <PATH> [--sample <N>] [--report <path>]
   hawk reconcile <DRIVE> [--report <path>]
+  hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
+  hawk hints <PATH>
   hawk bench synthetic [--files <N>] [--seed <S>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
   hawk feasibility volume-props <DRIVE> [--report <path>]
@@ -23,6 +25,8 @@ scan lists the largest direct children of PATH, or with --files the largest file
 of an NTFS drive is read through its MFT if that is possible (administrator rights) and
 walked otherwise; --mft and --walk allow only one of the two.
 compare scans a drive in both ways and explains the differences
+export replaces an existing file only with --force
+hints lists data that is often worth cleaning up; it never deletes anything
 exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP
 ";
 
@@ -60,6 +64,24 @@ pub struct ScanArgs {
     pub report: Option<PathBuf>,
 }
 
+/// The file format of `hawk export`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Csv,
+    Json,
+}
+
+/// The arguments of `hawk export`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportArgs {
+    pub path: PathBuf,
+    pub format: Format,
+    pub target: PathBuf,
+    pub folders_only: bool,
+    /// Replace an existing file.
+    pub force: bool,
+}
+
 /// One of the feasibility checks with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
@@ -86,6 +108,10 @@ pub enum Command {
     Reconcile {
         drive: DriveLetter,
         report: Option<PathBuf>,
+    },
+    Export(ExportArgs),
+    Hints {
+        path: PathBuf,
     },
     BenchSynthetic {
         files: u32,
@@ -114,6 +140,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "compare" => compare(rest),
         [name, rest @ ..] if name == "check-sizes" => check_sizes(rest),
         [name, rest @ ..] if name == "reconcile" => reconcile(rest),
+        [name, rest @ ..] if name == "export" => export(rest),
+        [name, rest @ ..] if name == "hints" => hints(rest),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [] => Err("missing command".to_string()),
         _ => Err("unknown command".to_string()),
@@ -257,6 +285,46 @@ fn reconcile(arguments: &[OsString]) -> Result<Command, String> {
     Ok(Command::Reconcile {
         drive: drive.ok_or("missing <DRIVE>")?,
         report,
+    })
+}
+
+fn export(arguments: &[OsString]) -> Result<Command, String> {
+    let mut path = None;
+    let mut output = None;
+    let mut folders_only = false;
+    let mut force = false;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--csv" && output.is_none() {
+            output = Some((Format::Csv, value(&mut rest, "--csv")?));
+        } else if argument == "--json" && output.is_none() {
+            output = Some((Format::Json, value(&mut rest, "--json")?));
+        } else if argument == "--folders-only" && !folders_only {
+            folders_only = true;
+        } else if argument == "--force" && !force {
+            force = true;
+        } else {
+            positional(&mut path, argument)?;
+        }
+    }
+    let path = path.ok_or("missing <PATH>")?;
+    let (format, target) = output.ok_or("missing --csv <file> or --json <file>")?;
+    Ok(Command::Export(ExportArgs {
+        path,
+        format,
+        target,
+        folders_only,
+        force,
+    }))
+}
+
+fn hints(arguments: &[OsString]) -> Result<Command, String> {
+    let mut path = None;
+    for argument in arguments {
+        positional(&mut path, argument)?;
+    }
+    Ok(Command::Hints {
+        path: path.ok_or("missing <PATH>")?,
     })
 }
 
@@ -453,6 +521,48 @@ mod tests {
             &["reconcile", "C:", "--report"],
         ];
         for line in lines {
+            assert!(parse_line(line).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_export_and_hints() {
+        assert_eq!(
+            parse_line(&["export", "c:", "--csv", "out.csv"]),
+            Ok(Command::Export(ExportArgs {
+                path: PathBuf::from(r"C:\"),
+                format: Format::Csv,
+                target: PathBuf::from("out.csv"),
+                folders_only: false,
+                force: false,
+            }))
+        );
+        assert_eq!(
+            parse_line(&["export", "--force", "--json", "o", "--folders-only", "d"]),
+            Ok(Command::Export(ExportArgs {
+                path: PathBuf::from("d"),
+                format: Format::Json,
+                target: PathBuf::from("o"),
+                folders_only: true,
+                force: true,
+            }))
+        );
+        assert_eq!(
+            parse_line(&["hints", "d"]),
+            Ok(Command::Hints {
+                path: PathBuf::from("d"),
+            })
+        );
+        let bad: [&[&str]; 7] = [
+            &["export", "d"],
+            &["export", "--csv", "o"],
+            &["export", "d", "--csv"],
+            &["export", "d", "--csv", "o", "--json", "p"],
+            &["export", "d", "--csv", "o", "--force", "--force"],
+            &["hints"],
+            &["hints", "a", "b"],
+        ];
+        for line in bad {
             assert!(parse_line(line).is_err(), "{line:?}");
         }
     }

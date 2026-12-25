@@ -578,6 +578,22 @@ impl Tree {
         (parent != NONE).then_some(NodeId(parent))
     }
 
+    /// The child that was added first.
+    pub(crate) fn first_child(&self, id: NodeId) -> Option<NodeId> {
+        self.dir(id)
+            .map(|dir| dir.first_child)
+            .filter(|&child| child != NONE)
+            .map(NodeId)
+    }
+
+    /// The child of the same parent that was added next.
+    pub(crate) fn next_sibling(&self, id: NodeId) -> Option<NodeId> {
+        self.node(id)
+            .map(|node| node.next_sibling)
+            .filter(|&sibling| sibling != NONE)
+            .map(NodeId)
+    }
+
     /// The children in the order they were added.
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
         self.child_ids(id).collect()

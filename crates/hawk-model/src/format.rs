@@ -30,6 +30,22 @@ pub fn filetime_utc(ticks: u64) -> String {
     )
 }
 
+/// Formats FILETIME ticks as ISO 8601 in UTC, `YYYY-MM-DDTHH:MM:SSZ`. `None` for zero,
+/// meaning unknown, and for damaged times after the year 9999, which would need more digits.
+pub fn filetime_iso8601(ticks: u64) -> Option<String> {
+    let seconds = ticks / 10_000_000;
+    let in_day = seconds % 86_400;
+    let (year, month, day) = civil_from_days(seconds / 86_400);
+    (ticks != 0 && year <= 9999).then(|| {
+        format!(
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+            in_day / 3600,
+            in_day % 3600 / 60,
+            in_day % 60
+        )
+    })
+}
+
 /// The Gregorian date of a day counted from 1601-01-01.
 ///
 /// 1601 is the first year of a 400-year cycle, so the cycle, century, four-year group
@@ -89,6 +105,16 @@ mod tests {
             "2026-12-25 10:04 UTC"
         );
         assert!(filetime_utc(u64::MAX).ends_with(" UTC"));
+    }
+
+    #[test]
+    fn formats_iso_8601() {
+        assert_eq!(filetime_iso8601(0), None);
+        assert_eq!(filetime_iso8601(u64::MAX), None);
+        assert_eq!(
+            filetime_iso8601(13_442_666_645 * 10_000_000 + 9_999_999).as_deref(),
+            Some("2026-12-25T10:04:05Z")
+        );
     }
 
     #[test]
