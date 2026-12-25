@@ -80,7 +80,7 @@ pub(crate) fn entry_cells(lang: Lang, tree: &Tree, id: NodeId) -> EntryCells {
     }
 }
 
-/// The texts of one extension.
+/// The texts of one extension, or of one kind of files.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExtensionCells {
     /// The extension with its dot, or words for files without one.
@@ -102,25 +102,33 @@ pub(crate) struct ExtensionCells {
 /// The texts of an extension. `whole` is the allocated size of the whole tree.
 pub(crate) fn extension_cells(lang: Lang, stat: &ExtensionStat, whole: u64) -> ExtensionCells {
     let name = extension_name(lang, &stat.extension);
+    let sizes = (stat.allocated, stat.logical, stat.files);
+    size_cells(lang, Text::AccessibleExtension, name, sizes, whole)
+}
+
+/// The texts of a group of files with this allocated size, logical size and number of files.
+pub(crate) fn size_cells(
+    lang: Lang,
+    sentence: Text,
+    name: String,
+    (allocated, logical, files): (u64, u64, u64),
+    whole: u64,
+) -> ExtensionCells {
     let share = if whole == 0 {
         0.0
     } else {
-        (stat.allocated as f64 / whole as f64).min(1.0)
+        (allocated as f64 / whole as f64).min(1.0)
     };
     let percent = i18n::percent(share);
-    let allocated = i18n::size(stat.allocated);
-    let files = i18n::count(stat.files);
+    let allocated = i18n::size(allocated);
+    let files = i18n::count(files);
     ExtensionCells {
-        accessible: fill(
-            lang,
-            Text::AccessibleExtension,
-            &[&name, &allocated, &percent, &files],
-        ),
+        accessible: fill(lang, sentence, &[&name, &allocated, &percent, &files]),
         name,
         share,
         percent,
         allocated,
-        logical: i18n::size(stat.logical),
+        logical: i18n::size(logical),
         files,
     }
 }

@@ -17,3 +17,4 @@ mod search;
 pub(crate) mod smoke;
 mod split;
 mod treemap;
+mod types;

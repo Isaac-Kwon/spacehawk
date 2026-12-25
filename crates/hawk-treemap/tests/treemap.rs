@@ -285,6 +285,30 @@ fn highlights_one_extension() {
 }
 
 #[test]
+fn highlights_a_set_of_extensions() {
+    let mut tree = new_tree();
+    let root = tree.root();
+    let log = add(&mut tree, root, "a.LOG", NodeKind::File, 1 << 20);
+    let none = add(&mut tree, root, "readme", NodeKind::File, 1 << 20);
+    let text = add(&mut tree, root, "b.txt", NodeKind::File, 1 << 20);
+    let map = build(&tree, options(root));
+    let veil = |wanted: &dyn Fn(&str) -> bool| {
+        map.highlight_where(&tree, wanted, &|| false)
+            .expect("not cancelled")
+    };
+    let overlay = veil(&|extension| ["log", ""].contains(&extension));
+    let alpha_at_center = |node: NodeId| {
+        let r = map.locate(&tree, node).expect("a cell");
+        let (x, y) = ((r.x + r.w / 2.0) as usize, (r.y + r.h / 2.0) as usize);
+        overlay[(y * WIDTH as usize + x) * 4 + 3]
+    };
+    assert_eq!((alpha_at_center(log), alpha_at_center(none)), (0, 0));
+    assert!(alpha_at_center(text) > 100);
+    let single = map.highlight(&tree, "TXT", &|| false);
+    assert_eq!(single, Some(veil(&|extension| extension == "txt")));
+}
+
+#[test]
 fn pictures_are_opaque_and_shaded() {
     let tree = generate(5, 2000);
     let space = MapOptions {

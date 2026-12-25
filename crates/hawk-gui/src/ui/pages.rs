@@ -10,7 +10,7 @@ use super::keys::ListKey;
 use super::list::RowList;
 use super::root::{Message, Root, Ui};
 use super::treemap::{TreemapInput, TreemapView};
-use super::{basket, changes, cleanup, search};
+use super::{basket, changes, cleanup, search, types};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
@@ -59,9 +59,7 @@ pub(crate) fn tabs(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Gr
         .content(bar);
     // Keys, so that changing the tab makes a new list instead of reusing the old one.
     let page: View = match state.tab {
-        Tab::Extensions => {
-            component::<RowList>("extensions", ui.sources.extensions(state, context)).into()
-        }
+        Tab::Extensions => types::page(state, ui, context),
         Tab::LargeFiles => component::<RowList>("files", ui.sources.files(state, context)).into(),
         Tab::Search => search::page(state, ui, context),
         Tab::Hints => cleanup::page(state, ui, context),
@@ -264,7 +262,7 @@ pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vie
         revision: state.tree_revision,
         zoom: state.zoom,
         selected: state.selected,
-        highlight: state.extension_highlight.clone(),
+        highlight: state.highlight.clone(),
         free: state.treemap_free(),
         unexplained: state.treemap_unexplained(),
         dark: ui.dark,

@@ -300,7 +300,19 @@ impl Treemap {
         extension: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<Vec<u8>> {
-        let shares = self.shares(tree, extension, cancelled)?;
+        let wanted: String = extension.chars().flat_map(char::to_lowercase).collect();
+        self.highlight_where(tree, &|extension| extension == wanted, cancelled)
+    }
+
+    /// Like [`Treemap::highlight`], for all files whose extension is `wanted`. It is asked with
+    /// extensions in the form of `ExtensionStat::extension`.
+    pub fn highlight_where(
+        &self,
+        tree: &Tree,
+        wanted: &dyn Fn(&str) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Vec<u8>> {
+        let shares = self.shares(tree, wanted, cancelled)?;
         render_veil(
             &self.items,
             self.options.width,
@@ -311,14 +323,14 @@ impl Treemap {
         )
     }
 
-    /// For every item, the part of its size that belongs to files with this extension.
+    /// For every item, the part of its size that belongs to files with a wanted extension.
     fn shares(
         &self,
         tree: &Tree,
-        extension: &str,
+        wanted: &dyn Fn(&str) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<Vec<f32>> {
-        let matching = matching_bytes(tree, extension, cancelled)?;
+        let matching = matching_bytes(tree, wanted, cancelled)?;
         let bytes_of = |id: Tile| match id {
             Tile::Node(node) => matching.get(node.0 as usize).copied().unwrap_or_default(),
             Tile::Root => matching
@@ -351,9 +363,12 @@ impl Treemap {
     }
 }
 
-/// Allocated bytes of the files with this extension in the subtree of every node.
-fn matching_bytes(tree: &Tree, extension: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<u64>> {
-    let wanted: String = extension.chars().flat_map(char::to_lowercase).collect();
+/// Allocated bytes of the files with a wanted extension in the subtree of every node.
+fn matching_bytes(
+    tree: &Tree,
+    wanted: &dyn Fn(&str) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<u64>> {
     let mut bytes = vec![0u64; tree.len()];
     let count = u32::try_from(tree.len()).unwrap_or(u32::MAX);
     // Parents have smaller ids than their children, so each sum is complete when read.
@@ -363,7 +378,7 @@ fn matching_bytes(tree: &Tree, extension: &str, cancelled: &dyn Fn() -> bool) ->
         }
         if tree.kind(id) == NodeKind::File
             && tree.own_allocated(id) > 0
-            && extension_of(&tree.name_lossy(id)) == wanted
+            && wanted(&extension_of(&tree.name_lossy(id)))
             && let Some(own) = bytes.get_mut(id.0 as usize)
         {
             *own = tree.own_allocated(id);
@@ -432,7 +447,9 @@ mod tests {
             blocks: None,
         };
         let map = Treemap::build(&tree, options, &|| false).expect("not cancelled");
-        let shares = map.shares(&tree, "log", &|| false).expect("not cancelled");
+        let shares = map
+            .shares(&tree, &|e| e == "log", &|| false)
+            .expect("not cancelled");
         let merged = map
             .items()
             .iter()
@@ -448,6 +465,6 @@ mod tests {
             .position(|item| item.size == 1_000_000_000)
             .expect("the large file");
         assert_eq!(shares[large], 1.0);
-        assert!(map.shares(&tree, "log", &|| true).is_none());
+        assert!(map.shares(&tree, &|e| e == "log", &|| true).is_none());
     }
 }

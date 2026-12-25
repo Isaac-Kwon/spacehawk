@@ -1,10 +1,12 @@
 use hawk_actions::Target;
+use hawk_model::category::{Category, category_stats};
 use hawk_model::hints::find_hints;
 use hawk_model::names::wide;
 
 use super::*;
 use crate::app::rows::carry_over;
 use crate::app::test_support::{add, find, sample, sample_with_many};
+use crate::app::types::KindRow;
 
 fn drive(letter: &str) -> ScanTarget {
     ScanTarget::parse(letter).expect("a drive")
@@ -58,6 +60,7 @@ fn answer(effect: Effect) -> Result<Action, Box<Effect>> {
             derived: derived.unwrap_or_else(|| Derived {
                 large_files: Arc::new(new.largest_files(LARGE_FILE_LIMIT, &filter)),
                 extensions: Arc::new(new.extension_stats()),
+                kinds: Arc::new(category_stats(&new.extension_stats())),
             }),
         },
         Effect::BuildRows {
@@ -979,6 +982,65 @@ fn the_view_of_the_treemap_is_remembered() {
     assert!(!state.treemap_blocks && !settings.treemap_blocks);
     let (next, _) = AppState::new((**settings).clone(), Lang::En);
     assert!(!next.treemap_blocks);
+}
+
+#[test]
+fn kinds_follow_the_tree_and_can_be_highlighted() {
+    let mut state = scanned(sample(r"C:\data"));
+    let kinds: Vec<_> = state.types.kinds.iter().map(|s| s.category).collect();
+    assert_eq!(kinds, [Category::Other, Category::Documents]);
+    let rows = |state: &AppState| state.types.rows.to_vec();
+    assert_eq!(rows(&state), [KindRow::Kind(0), KindRow::Kind(1)]);
+
+    act(
+        &mut state,
+        Action::Types(TypesAction::SetOpen(Category::Documents, true)),
+    );
+    assert_eq!(state.types.rows.len(), 3);
+    assert_eq!(
+        state.kind_row_highlight(2),
+        Some(Highlight::Extension("txt".into()))
+    );
+    act(
+        &mut state,
+        Action::Types(TypesAction::Highlight(Category::Documents)),
+    );
+    assert_eq!(state.marked_kind_row(), Some(1));
+    act(&mut state, Action::HighlightExtension(Some("TXT".into())));
+    assert_eq!(state.highlight, Some(Highlight::Extension("txt".into())));
+    assert_eq!(state.marked_kind_row(), Some(2));
+    // Closing moves the highlight to the kind, whose row is still there.
+    act(
+        &mut state,
+        Action::Types(TypesAction::SetOpen(Category::Documents, false)),
+    );
+    assert_eq!(state.highlight, Some(Highlight::Kind(Category::Documents)));
+    assert_eq!(state.marked_kind_row(), Some(1));
+    // Without a highlight, the selected file is marked by its kind.
+    act(&mut state, Action::HighlightExtension(None));
+    assert_eq!(state.marked_kind_row(), None);
+    let file = find(&tree_of(&state), &["note.txt"]);
+    act(&mut state, Action::Select(file, Origin::Elsewhere));
+    assert_eq!(state.marked_kind_row(), Some(1));
+
+    // A new target has other kinds, and no highlight.
+    act(
+        &mut state,
+        Action::Types(TypesAction::Highlight(Category::Other)),
+    );
+    state.handle(Action::Scan(folder(r"C:\other")));
+    assert!(state.types.rows.is_empty() && state.highlight.is_none());
+}
+
+#[test]
+fn the_list_of_kinds_is_remembered() {
+    let mut state = new_state();
+    assert!(!state.settings.extensions_by_kind);
+    let effects = state.handle(Action::Types(TypesAction::ShowKinds(true)));
+    let [Effect::SaveSettings { settings, .. }] = effects.as_slice() else {
+        panic!("saved");
+    };
+    assert!(state.settings.extensions_by_kind && settings.extensions_by_kind);
 }
 
 #[test]

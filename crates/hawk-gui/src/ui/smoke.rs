@@ -39,6 +39,7 @@ use crate::app::settings::{Column, Theme};
 use crate::app::state::{
     Action, AppState, Dialog, Effect, FilterField, Origin, ScanPhase, SimpleDialog, Tab,
 };
+use crate::app::types::{Highlight, TypesAction};
 use crate::app::view::{column_title, status_text};
 use crate::app::worker::filetime;
 use crate::app::zone;
@@ -231,6 +232,7 @@ enum Step {
     FreeSpace,
     AgeColors,
     Highlight,
+    Kinds,
     ZoomIn,
     ZoomReset,
     Blocks,
@@ -251,7 +253,7 @@ enum Step {
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 58] = [
+const STEPS: [(Step, Lang, &str); 60] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
@@ -275,6 +277,7 @@ const STEPS: [(Step, Lang, &str); 58] = [
     (Step::FreeSpace, Lang::En, "free_space"),
     (Step::AgeColors, Lang::En, "age_colors"),
     (Step::Highlight, Lang::En, "highlight"),
+    (Step::Kinds, Lang::En, "kinds"),
     (Step::ZoomIn, Lang::En, "zoom_in"),
     (Step::ZoomReset, Lang::En, "zoom_reset"),
     (Step::Blocks, Lang::En, "blocks"),
@@ -305,6 +308,7 @@ const STEPS: [(Step, Lang, &str); 58] = [
     (Step::FullTreemap, Lang::Ko, "korean_full_treemap"),
     (Step::Usage, Lang::Ko, "korean_usage"),
     (Step::Highlight, Lang::Ko, "korean_highlight"),
+    (Step::Kinds, Lang::Ko, "korean_kinds"),
     (Step::ChooseTarget, Lang::Ko, "korean_choose_target"),
     (Step::Settings, Lang::Ko, "korean_settings"),
     (Step::ConfirmRecycle, Lang::Ko, "korean_confirm_recycle"),
@@ -568,6 +572,18 @@ impl Smoke {
                     Action::HighlightExtension(first.map(|stat| stat.extension.clone())),
                 ]
             }
+            Step::Kinds => {
+                let mut actions = vec![
+                    Action::ShowTab(Tab::Extensions),
+                    Action::Types(TypesAction::ShowKinds(true)),
+                ];
+                if let Some(largest) = state.types.kinds.first() {
+                    let kind = largest.category;
+                    actions.push(Action::Types(TypesAction::SetOpen(kind, true)));
+                    actions.push(Action::Types(TypesAction::Highlight(kind)));
+                }
+                actions
+            }
             Step::ZoomIn => {
                 let folder = rows.iter().skip(1).find(|row| row.has_children);
                 self.subject = folder.map(|row| row.id);
@@ -637,6 +653,10 @@ impl Smoke {
             Step::CompareFolder => vec![Action::Changes(ChangesAction::CloseComparison)],
             Step::AgeColors => vec![Action::SetTreemapAge(false)],
             Step::Highlight => vec![Action::HighlightExtension(None)],
+            Step::Kinds => vec![
+                Action::Types(TypesAction::ShowKinds(false)),
+                Action::HighlightExtension(None),
+            ],
             Step::Dark => vec![Action::SetTheme(Theme::System)],
             Step::ChooseTarget | Step::Settings | Step::ConfirmRecycle | Step::ConfirmPermanent => {
                 vec![Action::CloseDialog]
@@ -833,11 +853,36 @@ impl Smoke {
                     state.treemap_unexplained()
                 ))
             }),
-            Step::Highlight => match &state.extension_highlight {
-                Some(extension) => Some(Ok(format!("'{extension}'"))),
+            Step::Highlight => match &state.highlight {
+                Some(Highlight::Extension(extension)) => Some(Ok(format!("'{extension}'"))),
+                Some(Highlight::Kind(_)) => None,
                 None if state.extensions.is_empty() => Some(Ok("no extensions".to_string())),
                 None => None,
             },
+            Step::Kinds => {
+                if state.tab != Tab::Extensions || !state.settings.extensions_by_kind {
+                    return None;
+                }
+                let (types, extensions) = (&state.types, &state.extensions);
+                let Some(first) = types.kinds.first() else {
+                    return Some(Ok("no files".to_string()));
+                };
+                let sum = |sizes: &mut dyn Iterator<Item = u64>| sizes.fold(0, u64::saturating_add);
+                let of_kinds = sum(&mut types.kinds.iter().map(|stat| stat.allocated));
+                let of_extensions = sum(&mut extensions.iter().map(|stat| stat.allocated));
+                if of_kinds != of_extensions {
+                    return Some(Err(format!("{of_kinds} bytes instead of {of_extensions}")));
+                }
+                let highlighted = state.highlight == Some(Highlight::Kind(first.category));
+                (highlighted && state.marked_kind_row() == Some(0)).then(|| {
+                    Ok(format!(
+                        "{} kinds, {} rows, {of_kinds} bytes, {}",
+                        types.kinds.len(),
+                        types.rows.len(),
+                        first.category
+                    ))
+                })
+            }
             Step::ZoomIn => (self.subject.is_none() || self.subject == Some(state.zoom))
                 .then(|| Ok(format!("node {}", state.zoom.0))),
             Step::ZoomReset => (state.zoom == NodeId(0)).then(|| Ok("everything".to_string())),

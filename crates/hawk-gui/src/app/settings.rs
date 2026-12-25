@@ -201,6 +201,8 @@ pub(crate) struct Settings {
     pub(crate) treemap_age: bool,
     /// Whether the treemap shows folders as blocks that are split one by one.
     pub(crate) treemap_blocks: bool,
+    /// Whether the extensions tab shows kinds of files instead.
+    pub(crate) extensions_by_kind: bool,
     /// Whether to explain administrator rights before scanning a drive without them.
     pub(crate) admin_notice: bool,
     /// How the window is divided.
@@ -222,6 +224,7 @@ impl Default for Settings {
             show_unexplained: false,
             treemap_age: false,
             treemap_blocks: true,
+            extensions_by_kind: false,
             admin_notice: true,
             panels: Panels::default(),
             window: None,
@@ -270,6 +273,7 @@ impl Settings {
             "show_unexplained" => self.show_unexplained = flag(self.show_unexplained),
             "treemap_age" => self.treemap_age = flag(self.treemap_age),
             "treemap_blocks" => self.treemap_blocks = flag(self.treemap_blocks),
+            "extensions_by_kind" => self.extensions_by_kind = flag(self.extensions_by_kind),
             "admin_notice" => self.admin_notice = flag(self.admin_notice),
             "panel.tree_width" => self.panels.tree_width = share(self.panels.tree_width),
             "panel.top_height" => self.panels.top_height = share(self.panels.top_height),
@@ -316,6 +320,10 @@ impl Settings {
             ("show_unexplained", yes(self.show_unexplained).to_string()),
             ("treemap_age", yes(self.treemap_age).to_string()),
             ("treemap_blocks", yes(self.treemap_blocks).to_string()),
+            (
+                "extensions_by_kind",
+                yes(self.extensions_by_kind).to_string(),
+            ),
             ("admin_notice", yes(self.admin_notice).to_string()),
             ("panel.tree_width", self.panels.tree_width.to_string()),
             ("panel.top_height", self.panels.top_height.to_string()),
@@ -398,6 +406,7 @@ mod tests {
             show_unexplained: true,
             treemap_age: true,
             treemap_blocks: false,
+            extensions_by_kind: true,
             admin_notice: false,
             panels: Panels {
                 tree_width: 400,
@@ -460,6 +469,13 @@ mod tests {
         assert!(Settings::parse("treemap_age=yes\n").treemap_blocks);
         assert!(Settings::parse("treemap_blocks=perhaps").treemap_blocks);
         assert!(!Settings::parse("treemap_blocks=no").treemap_blocks);
+    }
+
+    #[test]
+    fn files_of_older_versions_keep_the_list_of_extensions() {
+        assert!(!Settings::parse("treemap_blocks=no\n").extensions_by_kind);
+        assert!(!Settings::parse("extensions_by_kind=perhaps").extensions_by_kind);
+        assert!(Settings::parse("extensions_by_kind=yes").extensions_by_kind);
     }
 
     #[test]

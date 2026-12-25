@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! The file tree of a scan, its totals, filters, extension statistics, cleanup hints,
-//! export, search, old data, build output, empty folders, and snapshots with their
+//! The file tree of a scan, its totals, filters, statistics by extension and kind, cleanup
+//! hints, export, search, old data, build output, empty folders, and snapshots with their
 //! comparison.
 //!
 //! Everything here is platform independent. Both scanners build a [`Tree`] by
@@ -10,6 +10,7 @@
 
 pub mod age;
 pub mod artifacts;
+pub mod category;
 pub mod diff;
 pub mod empty;
 pub mod export;

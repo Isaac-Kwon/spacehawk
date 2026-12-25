@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use hawk_platform::DriveLetter;
 
-use crate::{builds_cmd, diff_cmd, empty_cmd, find_cmd, old_cmd, snapshot_cmd};
+use crate::{builds_cmd, diff_cmd, empty_cmd, find_cmd, old_cmd, snapshot_cmd, types_cmd};
 
 pub const USAGE: &str = "\
 usage:
@@ -16,6 +16,7 @@ usage:
   hawk reconcile <DRIVE> [--report <path>]
   hawk export <PATH> --csv <file> | --json <file> [--folders-only] [--force]
   hawk hints <PATH>
+  hawk types <PATH> [--mft | --walk]
   hawk old <PATH> [--days <N>] [--top <N>]
   hawk find <PATH> <QUERY> [--files | --folders] [--top <N>] [--mft | --walk]
   hawk builds <PATH> [--top <N>]
@@ -36,6 +37,7 @@ walked otherwise; --mft and --walk allow only one of the two.
 compare scans a drive in both ways and explains the differences
 export replaces an existing file only with --force
 hints lists data that is often worth cleaning up; it never deletes anything
+types adds up the sizes by kind of file, such as videos or documents
 old lists files and folders in which nothing was modified for N days (default 365)
 find lists the largest files and folders that match all words of QUERY, ignoring case. A word
 matches a part of the name, with * or ? the whole name, and with \\ or / the path below PATH
@@ -144,6 +146,7 @@ pub enum Command {
     },
     Old(old_cmd::Args),
     Find(find_cmd::Args),
+    Types(types_cmd::Args),
     Builds(builds_cmd::Args),
     Empty(empty_cmd::Args),
     Snapshot(snapshot_cmd::Args),
@@ -180,6 +183,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "hints" => hints(rest),
         [name, rest @ ..] if name == "old" => old_cmd::parse(rest).map(Command::Old),
         [name, rest @ ..] if name == "find" => find_cmd::parse(rest).map(Command::Find),
+        [name, rest @ ..] if name == "types" => types_cmd::parse(rest).map(Command::Types),
         [name, rest @ ..] if name == "builds" => builds_cmd::parse(rest).map(Command::Builds),
         [name, rest @ ..] if name == "empty" => empty_cmd::parse(rest).map(Command::Empty),
         [name, rest @ ..] if name == "snapshot" => snapshot_cmd::parse(rest).map(Command::Snapshot),

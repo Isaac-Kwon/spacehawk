@@ -34,6 +34,7 @@ fn act(state: &mut AppState, action: Action) -> Vec<Effect> {
                 derived: Derived {
                     large_files: Arc::default(),
                     extensions: Arc::default(),
+                    kinds: Arc::default(),
                 },
             },
             Effect::BuildRows {
