@@ -426,6 +426,15 @@ texts! {
     ColumnTaken: "저장 시각(UTC)", "Taken (UTC)";
     ColumnFileSize: "파일 크기", "File size";
     UpFolder: "상위 폴더", "Up one folder";
+    // ui-basket
+    BasketHelp: "모아 두었다가 한 번에 정리할 항목입니다. 자동으로 담거나 삭제하지 않습니다.", "Items you collect to clean up together. Nothing is added or deleted automatically.";
+    BasketEmpty: "바구니가 비어 있습니다. 목록이나 트리맵의 항목을 마우스 오른쪽 단추로 클릭하고 [바구니에 담기]를 선택하세요.",
+        "The basket is empty. Right-click an item in a list or the treemap and choose \"Add to basket\".";
+    BasketSummary: "항목 {0}개, 디스크 할당 크기 {1}", "Items: {0}, size on disk: {1}";
+    BasketLimits: "휴지통으로 이동한 항목의 공간은 휴지통을 비워야 늘어납니다. 하드 링크로 공유된 파일은 마지막 링크까지 삭제해야 공간이 늘어납니다.",
+        "Items moved to the Recycle Bin free space only after you empty it. Files shared by hard links free space only when the last link is gone.";
+    RemoveFromBasket: "바구니에서 빼기", "Remove";
+    EmptyBasket: "바구니 비우기", "Empty basket";
 }
 
 /// The text in the given language.
