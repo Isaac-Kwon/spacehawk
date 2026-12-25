@@ -56,6 +56,11 @@ pub fn volume_file_system(root: &Path) -> Result<String, PlatformError> {
     imp::volume_file_system(root)
 }
 
+/// The display languages of the Windows user as tags such as `ko-KR`, best first.
+pub fn preferred_languages() -> Result<Vec<String>, PlatformError> {
+    imp::preferred_languages()
+}
+
 #[cfg(windows)]
 mod imp {
     use std::path::Path;
@@ -64,6 +69,7 @@ mod imp {
     use windows::Foundation::{IPropertyValue, PropertyType};
     use windows::Storage::FileProperties::StorageItemContentProperties;
     use windows::Storage::{StorageDeleteOption, StorageFile, StorageFolder};
+    use windows::System::UserProfile::GlobalizationPreferences;
     use windows::core::{HSTRING, IInspectable, Interface};
 
     use super::DeleteMode;
@@ -170,6 +176,17 @@ mod imp {
         }
     }
 
+    pub fn preferred_languages() -> Result<Vec<String>, PlatformError> {
+        let languages = GlobalizationPreferences::Languages().map_err(failed)?;
+        let count = languages.Size().map_err(failed)?;
+        (0..count)
+            .map(|index| {
+                let tag = languages.GetAt(index).map_err(failed)?;
+                Ok(tag.to_string_lossy())
+            })
+            .collect()
+    }
+
     /// Retrieves numeric properties by name, in the order asked for.
     fn retrieve<const N: usize>(
         properties: &StorageItemContentProperties,
@@ -266,6 +283,10 @@ mod imp {
     }
 
     pub fn volume_file_system(_root: &Path) -> Result<String, PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
+    pub fn preferred_languages() -> Result<Vec<String>, PlatformError> {
         Err(PlatformError::Unsupported)
     }
 }

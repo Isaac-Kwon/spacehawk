@@ -1,0 +1,541 @@
+//! Every text of the interface in Korean and English, and the forms of numbers.
+//!
+//! [`t`] gives a text as it is; [`fill`] also puts values in the places marked `{0}`,
+//! `{1}` and so on.
+
+use hawk_model::NodeFlags;
+use hawk_model::format::{filetime_utc, human_bytes};
+
+/// A language of the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lang {
+    /// Korean.
+    Ko,
+    /// English.
+    En,
+}
+
+impl Lang {
+    /// The first language of the Windows settings that the application speaks, otherwise
+    /// English. Asks Windows, so call it once at the start.
+    pub(crate) fn system() -> Self {
+        // On its own thread, because the call may set up COM, and the interface must be
+        // free to choose the COM mode of the main thread.
+        let languages = std::thread::spawn(hawk_platform::winrt::preferred_languages);
+        match languages.join() {
+            Ok(Ok(tags)) => Self::choose(&tags),
+            _ => Self::En,
+        }
+    }
+
+    /// The language to use for a list of language tags such as `ko-KR`, best first.
+    pub(crate) fn choose(tags: &[String]) -> Self {
+        tags.iter()
+            .find_map(|tag| Self::from_tag(tag))
+            .unwrap_or(Self::En)
+    }
+
+    /// The language of a tag such as `ko` or `en-US`.
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
+        let language = tag.split(['-', '_']).next()?;
+        if language.eq_ignore_ascii_case("ko") {
+            Some(Self::Ko)
+        } else if language.eq_ignore_ascii_case("en") {
+            Some(Self::En)
+        } else {
+            None
+        }
+    }
+
+    /// The tag stored in the settings.
+    pub(crate) fn tag(self) -> &'static str {
+        match self {
+            Self::Ko => "ko",
+            Self::En => "en",
+        }
+    }
+}
+
+macro_rules! texts {
+    ($($name:ident: $korean:literal, $english:literal;)*) => {
+        /// A text of the interface. The variants are documented by their English form.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Text {
+            $(#[doc = $english] $name,)*
+        }
+
+        impl Text {
+            /// Every text.
+            #[cfg(test)]
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$name,)*];
+
+            fn korean(self) -> &'static str {
+                match self { $(Self::$name => $korean,)* }
+            }
+
+            fn english(self) -> &'static str {
+                match self { $(Self::$name => $english,)* }
+            }
+        }
+    };
+}
+
+texts! {
+    // General
+    AppName: "spacehawk", "spacehawk";
+    Ok: "확인", "OK";
+    Cancel: "취소", "Cancel";
+    Close: "닫기", "Close";
+    Yes: "예", "Yes";
+    No: "아니요", "No";
+    Unknown: "알 수 없음", "Unknown";
+    DoNotShowAgain: "다시 표시 안 함", "Don't show this again";
+
+    // Top bar
+    Target: "검사 대상", "Target";
+    TargetHint: "드라이브(C: D:) 또는 폴더 경로", "Drives (C: D:) or a folder path";
+    TargetInvalid: "드라이브나 폴더의 전체 경로를 입력하세요. 예: C: 또는 C:\\Users",
+        "Enter a drive or the full path of a folder, such as C: or C:\\Users.";
+    ChooseTarget: "검사할 대상 선택", "Choose what to scan";
+    ChooseDrives: "드라이브 선택", "Choose drives";
+    ChooseFolder: "폴더 지정", "Choose a folder";
+    RecentTargets: "최근 대상", "Recent";
+    NoDrives: "드라이브를 찾을 수 없습니다.", "No drives were found.";
+    DriveFree: "{1} 중 {0} 사용 가능", "{0} free of {1}";
+    Scan: "검사", "Scan";
+    CancelScan: "검사 취소", "Cancel scan";
+    RefreshAll: "모두 새로 고침", "Refresh all";
+    RefreshSelected: "선택한 폴더 새로 고침", "Refresh selected folder";
+    Settings: "설정", "Settings";
+    More: "더 보기", "More";
+
+    // Menus and actions
+    ShowInExplorer: "파일 탐색기에서 보기", "Show in File Explorer";
+    CopyPath: "경로 복사", "Copy path";
+    OpenTerminal: "터미널에서 열기", "Open in Terminal";
+    MoveToRecycleBin: "휴지통으로 이동", "Move to Recycle Bin";
+    DeletePermanently: "영구 삭제", "Delete permanently";
+    Expand: "펼치기", "Expand";
+    Collapse: "접기", "Collapse";
+    ZoomIn: "확대", "Zoom in";
+    ZoomOut: "축소", "Zoom out";
+    ZoomReset: "전체 보기", "Show everything";
+    GoUp: "상위 폴더로", "Up one level";
+    HighlightExtension: "이 확장자 강조", "Highlight this extension";
+    ClearHighlight: "강조 해제", "Clear highlight";
+    ShowFreeSpace: "여유 공간 표시", "Show free space";
+    ShowUnexplained: "확인되지 않은 공간 표시", "Show unexplained space";
+    ExportCsv: "CSV로 내보내기", "Export as CSV";
+    ExportJson: "JSON으로 내보내기", "Export as JSON";
+
+    // Panels
+    FolderTree: "폴더", "Folders";
+    Extensions: "확장자", "Extensions";
+    LargeFiles: "큰 파일", "Large files";
+    Hints: "정리 힌트", "Cleanup hints";
+    Reconciliation: "사용 공간 분석", "Used space";
+    Treemap: "트리맵", "Treemap";
+    TreemapHelp: "사각형의 넓이는 파일의 디스크 할당 크기입니다. 같은 내용을 폴더 목록과 큰 파일 목록에서도 볼 수 있습니다.",
+        "The area of each rectangle is the size on disk of a file. The folder and large file lists show the same items.";
+
+    // Columns
+    ColumnName: "이름", "Name";
+    ColumnPercent: "비율", "Percent";
+    ColumnAllocated: "디스크 할당 크기", "Size on disk";
+    ColumnLogical: "크기", "Size";
+    ColumnFiles: "파일 수", "Files";
+    ColumnModified: "수정한 날짜(UTC)", "Modified (UTC)";
+    ColumnExtension: "확장자", "Extension";
+    ColumnColor: "색", "Color";
+    ColumnPath: "경로", "Path";
+    NoExtension: "(확장자 없음)", "(no extension)";
+    SortedAscending: "오름차순", "sorted ascending";
+    SortedDescending: "내림차순", "sorted descending";
+
+    // Marks on entries
+    MarkOnlineOnly: "온라인 전용", "Online-only";
+    MarkLink: "링크", "Link";
+    MarkUnreadable: "읽을 수 없음", "Unreadable";
+    MarkSparse: "스파스", "Sparse";
+    MarkCompressed: "압축됨", "Compressed";
+    MarkEstimated: "추정치", "Estimated";
+
+    // Filter
+    Filter: "필터", "Filter";
+    FilterName: "이름에 포함", "Name contains";
+    FilterExtension: "확장자", "Extension";
+    FilterMinSize: "최소 크기", "Minimum size";
+    FilterMaxSize: "최대 크기", "Maximum size";
+    FilterAfter: "이 날짜부터", "Modified from";
+    FilterBefore: "이 날짜까지", "Modified until";
+    FilterSizeHint: "예: 100 MB", "Such as 100 MB";
+    FilterDateHint: "예: 2025-01-01", "Such as 2025-01-01";
+    FilterBadSize: "크기를 인식할 수 없습니다. 예: 100 MB", "Not a size. Example: 100 MB";
+    FilterBadDate: "날짜를 인식할 수 없습니다. 예: 2025-01-01", "Not a date. Example: 2025-01-01";
+    ClearFilter: "필터 지우기", "Clear filter";
+    NoMatches: "조건에 맞는 파일이 없습니다.", "No files match the filter.";
+
+    // Scan status
+    Welcome: "검사할 드라이브나 폴더를 선택하세요.", "Choose a drive or folder to scan.";
+    CheckingAccess: "드라이브를 확인하는 중...", "Checking the drive...";
+    Scanning: "검사 중... 파일 {0}개, 폴더 {1}개, {2}", "Scanning... {0} files, {1} folders, {2}";
+    ScanningPercent: "검사 중({0})... 파일 {1}개, {2}", "Scanning ({0})... {1} files, {2}";
+    ScanningPart: "{1}개 중 {0}번째 드라이브: {2}", "Drive {0} of {1}: {2}";
+    RefreshingFolder: "{0} 새로 고치는 중...", "Refreshing {0}...";
+    Cancelling: "취소하는 중...", "Cancelling...";
+    ScanDone: "검사를 마쳤습니다({0}초).", "Scan finished ({0} s).";
+    ScanCancelled: "검사를 취소했습니다. 결과가 완전하지 않습니다.", "The scan was cancelled. The results are incomplete.";
+    RefreshCancelled: "새로 고침을 취소했습니다. 이전 결과를 표시합니다.", "The refresh was cancelled. The earlier results are shown.";
+    ScanFailed: "검사하지 못했습니다.", "The scan failed.";
+    PartFailed: "{0}을(를) 검사하지 못했습니다.", "{0} could not be scanned.";
+    PartialResults: "검사가 끝나지 않아 일부 결과만 표시됩니다.", "Partial results; the scan is still running.";
+    ExactSizes: "정확한 크기(MFT)", "Exact sizes (MFT)";
+    EstimatedSizes: "추정 크기", "Estimated sizes";
+    MixedSizes: "일부 크기는 추정치", "Some sizes are estimated";
+    EstimatedHelp: "이 검사는 할당 크기를 추정하고 하드 링크를 중복 계산합니다. 관리자 권한으로 NTFS 드라이브 전체를 검사하면 정확한 값을 얻을 수 있습니다.",
+        "This kind of scan estimates sizes on disk and counts hard links more than once. Scanning a whole NTFS drive with administrator rights gives exact values.";
+    FellBack: "MFT를 읽을 수 없어 폴더를 하나씩 검사했습니다.", "The MFT could not be read, so the folders were scanned one by one.";
+    SkippedFolders: "건너뛴 폴더 {0}개", "{0} folders skipped";
+    SkippedTitle: "건너뛴 폴더", "Skipped folders";
+    SkippedHelp: "이 폴더의 내용은 합계에 포함되지 않았습니다.", "The contents of these folders are not included in the totals.";
+    SkippedDenied: "액세스 거부됨", "Access denied";
+    WaitForScan: "검사가 끝난 뒤에 다시 시도하세요.", "Try again when the scan has finished.";
+
+    // Administrator rights
+    AdminTitle: "관리자 권한으로 더 빠르고 정확하게", "Faster and exact with administrator rights";
+    AdminBody: "관리자 권한이 있으면 드라이브의 파일 목록(MFT)을 직접 읽어 훨씬 빠르게 검사하고 정확한 크기를 표시합니다. 지금은 관리자 권한이 없습니다.",
+        "With administrator rights, spacehawk reads the drive's file table (MFT) directly, which is much faster and gives exact sizes. It is now running without them.";
+    AdminSteps: "관리자 권한으로 검사하려면 이 앱을 닫고 spacehawk를 마우스 오른쪽 단추로 클릭한 다음 [관리자 권한으로 실행]을 선택하세요.",
+        "To use them, close the app, right-click spacehawk and choose \"Run as administrator\".";
+    AdminContinue: "권한 없이 계속", "Continue without";
+    CloseApp: "앱 닫기", "Close the app";
+
+    // Deleting
+    RecycleTitle: "휴지통으로 이동", "Move to Recycle Bin";
+    RecycleQuestion: "다음 항목을 휴지통으로 이동하시겠습니까?", "Move these items to the Recycle Bin?";
+    RecycleNote: "휴지통을 비울 때까지 디스크 공간은 늘어나지 않습니다.", "This frees no space until you empty the Recycle Bin.";
+    PermanentTitle: "영구 삭제", "Delete permanently";
+    PermanentQuestion: "다음 항목을 영구적으로 삭제하시겠습니까?", "Permanently delete these items?";
+    PermanentWarning: "영구 삭제한 항목은 복원할 수 없습니다.", "Permanently deleted items cannot be restored.";
+    DeleteSummary: "항목 {0}개, 파일 {1}개, 디스크 할당 크기 {2}", "Items: {0}, files: {1}, size on disk: {2}";
+    DeleteRefusedList: "삭제할 수 없는 항목", "Items that cannot be deleted";
+    NothingToDelete: "삭제할 수 있는 항목이 없습니다.", "None of the items can be deleted.";
+    CannotDeleteRoot: "검사한 대상 자체는 삭제할 수 없습니다. 그 안의 항목을 선택하세요.", "The scanned drive or folder itself cannot be deleted. Select something inside it.";
+    Deleting: "삭제하는 중... {1}개 중 {0}개", "Deleting... {0} of {1}";
+    Recycling: "휴지통으로 이동하는 중... {1}개 중 {0}개", "Moving to the Recycle Bin... {0} of {1}";
+    RecycleDone: "항목 {0}개를 휴지통으로 이동했습니다.", "Items moved to the Recycle Bin: {0}";
+    PermanentDone: "항목 {0}개를 영구 삭제했습니다.", "Items permanently deleted: {0}";
+    DeleteResultTitle: "삭제 결과", "Deletion results";
+    DeleteSomeFailed: "삭제하지 못한 항목이 있습니다.", "Some items were not deleted.";
+    DeleteUncertain: "삭제가 중간에 멈췄습니다. 새로 고쳐서 현재 상태를 확인하세요.", "Deleting stopped unexpectedly. Refresh to see the current state.";
+
+    // Refusals and outcomes
+    RefusedDriveRoot: "드라이브의 최상위 폴더입니다.", "It is the root of a drive.";
+    RefusedSystem: "Windows나 프로그램이 사용하는 시스템 항목입니다.", "It is a system item used by Windows or programs.";
+    RefusedProfile: "사용자 프로필 폴더입니다.", "It is a user profile folder.";
+    RefusedAppData: "앱 데이터 폴더에서는 Windows가 휴지통을 거치지 않고 바로 삭제하므로 휴지통으로 이동할 수 없습니다.",
+        "Windows deletes files in the application data folders without using the Recycle Bin, so they cannot be moved there.";
+    RefusedNoRecycleBin: "이 드라이브에서는 휴지통을 사용할 수 없습니다.", "The Recycle Bin is not available for this drive.";
+    RefusedBadPath: "지원하지 않는 경로입니다.", "The path is not supported.";
+    RefusedChanged: "검사한 뒤에 변경되었습니다. 새로 고친 다음 다시 시도하세요.", "It has changed since the scan. Refresh and try again.";
+    RefusedMissing: "더 이상 존재하지 않습니다.", "It no longer exists.";
+    RefusedDuplicate: "선택한 다른 항목에 포함되어 있습니다.", "It is inside another selected item.";
+    RefusedUnknownSystem: "Windows 폴더의 위치를 확인할 수 없어 삭제하지 않습니다.", "Nothing is deleted because the location of the Windows folders is not known.";
+    RefusedNetwork: "네트워크 위치에서는 삭제할 수 없습니다.", "Items on a network location cannot be deleted.";
+    RefusedTooLong: "경로가 너무 깁니다.", "The path is too long.";
+    RefusedLink: "링크는 삭제할 수 없습니다.", "Links cannot be deleted.";
+    RefusedContainsLink: "폴더 안에 다른 위치를 가리키는 링크가 있습니다.", "The folder contains a link to another place.";
+    RefusedLinkAbove: "상위 폴더 중 하나가 링크입니다.", "A folder above it is a link.";
+    RefusedOnlineOnly: "온라인 전용 파일입니다. 여기서 삭제하면 온라인에 있는 원본도 삭제됩니다.", "It is online-only. Deleting it here would also delete it online.";
+    RefusedUnknown: "검사에서 내용을 모두 읽지 못해 삭제하지 않습니다.", "The scan could not read all about it, so it is not deleted.";
+    RefusedBinTooSmall: "휴지통에 넣기에는 너무 큽니다.", "It is too large for the Recycle Bin.";
+    RefusedNoRoom: "여유 공간이 부족하여 휴지통에 들어가는지 확인할 수 없습니다.", "There is too little free space to test whether it fits in the Recycle Bin.";
+    RefusedOther: "안전하게 삭제할 수 있는지 확인할 수 없습니다.", "It could not be confirmed that deleting it is safe.";
+    OutcomeRecycled: "휴지통으로 이동함", "Moved to the Recycle Bin";
+    OutcomeDeleted: "영구 삭제함", "Permanently deleted";
+    OutcomeFailed: "삭제하지 못함", "Not deleted";
+    OutcomeCancelled: "취소됨", "Cancelled";
+    OutcomeStopped: "앞의 항목에서 문제가 생겨 삭제하지 않음", "Not deleted, because of a problem with an earlier item";
+    OutcomeNotRecycled: "휴지통에서 확인되지 않습니다. 영구 삭제되었을 수 있습니다.", "It is not in the Recycle Bin and may have been permanently deleted.";
+    OutcomePartly: "일부만 삭제됨", "Only partly deleted";
+
+    // Reconciliation
+    Capacity: "전체 용량", "Capacity";
+    UsedSpace: "사용 중인 공간", "Used space";
+    FreeSpace: "여유 공간", "Free space";
+    Unexplained: "확인되지 않은 공간", "Unexplained space";
+    LineScannedFiles: "검사한 파일", "Scanned files";
+    LineNtfsMetadata: "NTFS 메타데이터", "NTFS metadata";
+    LineAccessDenied: "액세스가 거부된 폴더", "Access denied";
+    LineShadowCopies: "섀도 복사본", "Shadow copies";
+    LineOther: "기타", "Other";
+    Measured: "측정값", "Measured";
+    EstimatedValue: "추정치", "Estimated";
+    Unidentified: "확인 불가", "Unidentified";
+    ReconcileSummary: "사용 {0} = 검사한 파일 {1} + 기타 {2}", "Used {0} = scanned files {1} + other {2}";
+    ReconcileStale: "변경 사항이 있어 새로 고치기 전까지 정확하지 않습니다.", "Something has changed since; refresh for current values.";
+    ReconcileFailed: "드라이브의 사용량을 확인하지 못했습니다.", "The usage of the drive could not be read.";
+    ReconcileNegative: "검사 합계가 Windows가 보고한 사용량보다 큽니다. 하드 링크가 중복 계산되었거나 검사 중에 파일이 변경되었을 수 있습니다.",
+        "The scan found more than Windows reports as used. Hard links may have been counted more than once, or files changed during the scan.";
+
+    // Cleanup hints
+    HintsHelp: "공간을 많이 차지하기 쉬운 항목입니다. 설명만 제공하며 자동으로 삭제하지 않습니다.", "Items that often take a lot of space. This only explains; nothing is deleted automatically.";
+    NoHints: "표시할 힌트가 없습니다.", "There are no hints.";
+    HintVirtualDisk: "가상 디스크(WSL, Docker, 가상 머신)", "Virtual disks (WSL, Docker, virtual machines)";
+    HintVirtualDiskHelp: "파일을 삭제하지 마세요. 안에 있는 모든 데이터가 사라집니다. 가상 디스크를 사용하는 시스템 안에서 필요 없는 파일을 지우고(Docker는 이미지와 볼륨 정리) 시스템을 종료한 다음 디스크를 압축하세요. 파일은 저절로 작아지지 않습니다.",
+        "Do not delete the file: everything inside it would be lost. Delete what you no longer need inside the system that uses the disk (for Docker, prune images and volumes), shut that system down, and then compact the disk. The file does not shrink by itself.";
+    HintNodeModules: "node_modules 폴더", "node_modules folders";
+    HintNodeModulesHelp: "JavaScript 프로젝트에 설치된 패키지입니다. 네트워크에 연결되어 있으면 package.json으로 다시 설치할 수 있습니다. 더 이상 작업하지 않는 프로젝트의 폴더부터 살펴보세요. 하드 링크로 공유된 파일은 마지막 링크까지 삭제해야 공간이 늘어납니다.",
+        "Packages installed for JavaScript projects. They can be installed again from package.json, which needs a network connection. Look first at projects you no longer work on. Files shared by hard links free space only when the last link is gone.";
+    HintRustTarget: "Rust 빌드 결과", "Rust build output";
+    HintRustTargetHelp: "프로젝트에서 cargo clean을 실행하면 지워지고 다음 빌드 때 다시 만들어집니다. 보관할 프로그램은 먼저 복사해 두세요.",
+        "\"cargo clean\" in the project removes it, and the next build creates it again. Copy any program you want to keep first.";
+    HintPackageCache: "패키지 캐시", "Package caches";
+    HintPackageCacheHelp: "패키지 관리자가 내려받아 둔 파일이며 필요하면 다시 내려받습니다. 다른 폴더와 공유될 수 있으니 패키지 관리자의 정리 명령을 사용하세요. 이 컴퓨터에만 있는 패키지가 없는지 먼저 확인하세요.",
+        "Downloads kept by package managers, fetched again when needed. Use the package manager's own cleanup command, because other folders may share these files. Check first for packages that exist only on this computer.";
+    HintRecycleBin: "휴지통", "Recycle Bin";
+    HintRecycleBinHelp: "이미 삭제한 파일입니다. Windows에서 휴지통을 비우면 공간이 늘어나며, 비운 뒤에는 복원할 수 없습니다.",
+        "Files that were already deleted. Emptying the Recycle Bin in Windows frees the space; the files can then no longer be restored.";
+    HintInstaller: "설치 파일과 임시 파일", "Installer leftovers and temporary files";
+    HintInstallerHelp: "임시 파일, 내려받은 설치 파일, Windows와 설치 프로그램이 남긴 파일입니다. Windows 폴더는 저장소 설정이나 디스크 정리로 정리하세요. 설치 관리자 캐시를 직접 지우면 프로그램을 복구, 업데이트하거나 제거하지 못할 수 있습니다.",
+        "Temporary files, downloaded installers and files left by Windows and setup programs. Use Storage settings or Disk Cleanup for the Windows folders. Removing installer caches by hand can break repairing, updating or uninstalling programs.";
+    HintSummary: "{0}개 항목, {1}", "{0} items, {1}";
+
+    // Export
+    ExportTitle: "내보내기", "Export";
+    ExportPath: "저장할 파일", "Save to";
+    ExportButton: "내보내기", "Export";
+    ExportRunning: "내보내는 중...", "Exporting...";
+    ExportDone: "내보냈습니다: {0}", "Exported to {0}";
+    ExportFailed: "내보내지 못했습니다.", "The export failed.";
+    ExportExists: "같은 이름의 파일이 이미 있습니다. 다른 이름을 입력하세요.", "A file with this name already exists. Enter another name.";
+    ExportNeedsPath: "파일의 전체 경로를 입력하세요.", "Enter the full path of the file.";
+
+    // Settings
+    Language: "언어", "Language";
+    LanguageSystem: "Windows 설정 사용", "Use the Windows setting";
+    LanguageKorean: "한국어", "한국어";
+    LanguageEnglish: "English", "English";
+    Theme: "테마", "Theme";
+    ThemeSystem: "시스템 설정", "Use system setting";
+    ThemeLight: "라이트", "Light";
+    ThemeDark: "다크", "Dark";
+    ShowAdminNotice: "관리자 권한 안내 표시", "Show the notice about administrator rights";
+    SettingsNotSaved: "설정을 저장하지 못했습니다.", "The settings could not be saved.";
+
+    // Other messages
+    PathCopied: "경로를 복사했습니다.", "Path copied.";
+    CopyFailed: "경로를 복사하지 못했습니다.", "The path could not be copied.";
+    ExplorerFailed: "파일 탐색기를 열지 못했습니다.", "File Explorer could not be opened.";
+    TerminalFailed: "터미널을 열지 못했습니다.", "The terminal could not be opened.";
+    DrivesFailed: "드라이브 목록을 가져오지 못했습니다.", "The list of drives could not be read.";
+    InternalError: "내부 오류가 발생했습니다.", "An internal error occurred.";
+
+    // Screen readers
+    AccessibleRow: "{0}, 디스크 할당 크기 {1}, 상위 폴더의 {2}", "{0}, {1} on disk, {2} of its folder";
+    AccessibleFolder: "폴더 {0}, 디스크 할당 크기 {1}, 상위 폴더의 {2}, 파일 {3}개", "Folder {0}, {1} on disk, {2} of its parent, {3} files";
+    AccessibleExtension: "확장자 {0}, 디스크 할당 크기 {1}, {2}, 파일 {3}개", "Extension {0}, {1} on disk, {2}, {3} files";
+    AccessibleTreemap: "{0}의 트리맵, 디스크 할당 크기 {1}", "Treemap of {0}, {1} on disk";
+    AccessibleSplitter: "패널 크기 조절", "Resize panels";
+    Computer: "내 PC", "This PC";
+}
+
+/// The text in the given language.
+pub(crate) fn t(lang: Lang, text: Text) -> &'static str {
+    match lang {
+        Lang::Ko => text.korean(),
+        Lang::En => text.english(),
+    }
+}
+
+/// The text with each `{n}` replaced by `values[n]`. The values themselves are not
+/// searched, so they may contain braces.
+pub(crate) fn fill(lang: Lang, text: Text, values: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = t(lang, text);
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        let value = after
+            .split_once('}')
+            .and_then(|(index, tail)| Some((values.get(index.parse::<usize>().ok()?)?, tail)));
+        match value {
+            Some((value, tail)) => {
+                out.push_str(value);
+                rest = tail;
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A size with one decimal place, in multiples of 1024 and labelled so (KiB, MiB, GiB).
+pub(crate) fn size(bytes: u64) -> String {
+    const TIB: u64 = 1 << 40;
+    if bytes >= TIB {
+        // Two places, because a tenth of a TiB is already more than 100 GiB.
+        let hundredths = u128::from(bytes) * 100 / u128::from(TIB);
+        return format!("{}.{:02} TiB", hundredths / 100, hundredths % 100);
+    }
+    human_bytes(bytes)
+}
+
+/// [`size`] for a difference, which may be negative.
+pub(crate) fn signed_size(bytes: i64) -> String {
+    let sign = if bytes < 0 { "-" } else { "" };
+    format!("{sign}{}", size(bytes.unsigned_abs()))
+}
+
+/// A whole number with thousands separators, which both languages write as commas.
+pub(crate) fn count(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// A share from 0 to 1 as a percentage with one decimal place.
+pub(crate) fn percent(share: f64) -> String {
+    format!("{:.1}%", share * 100.0)
+}
+
+/// A modification time in UTC, `2025-01-31 09:30`, or an empty text if it is unknown. The
+/// column header names the time zone.
+pub(crate) fn date(ticks: u64) -> String {
+    if ticks == 0 {
+        return String::new();
+    }
+    let text = filetime_utc(ticks);
+    text.strip_suffix(" UTC").unwrap_or(&text).to_string()
+}
+
+/// The marks of an entry in words, most important first.
+pub(crate) fn marks(flags: NodeFlags) -> Vec<Text> {
+    [
+        (NodeFlags::UNREADABLE, Text::MarkUnreadable),
+        (NodeFlags::LINK, Text::MarkLink),
+        (NodeFlags::ONLINE_ONLY, Text::MarkOnlineOnly),
+        (NodeFlags::SPARSE, Text::MarkSparse),
+        (NodeFlags::COMPRESSED, Text::MarkCompressed),
+    ]
+    .into_iter()
+    .filter(|&(flag, _)| flags.contains(flag))
+    .map(|(_, text)| text)
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers in `{0}`, `{1}` and so on, in ascending order.
+    fn placeholders(text: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = text
+            .split('{')
+            .skip(1)
+            .map(|part| {
+                let (index, _) = part.split_once('}').expect("a closing brace");
+                index.parse().expect("a number")
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn every_text_has_both_languages_with_the_same_placeholders() {
+        for &text in Text::ALL {
+            let (korean, english) = (t(Lang::Ko, text), t(Lang::En, text));
+            assert!(!korean.trim().is_empty(), "{text:?}");
+            assert!(!english.trim().is_empty(), "{text:?}");
+            let indices = placeholders(korean);
+            assert_eq!(indices, placeholders(english), "{text:?}");
+            // Counted from 0 without a gap, each used once.
+            assert!(indices.iter().copied().eq(0..indices.len()), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn texts_are_translated() {
+        let is_hangul = |c: char| ('가'..='힣').contains(&c);
+        let same = [Text::AppName, Text::LanguageKorean, Text::LanguageEnglish];
+        for &text in Text::ALL {
+            if same.contains(&text) {
+                assert_eq!(t(Lang::Ko, text), t(Lang::En, text), "{text:?}");
+                continue;
+            }
+            assert!(t(Lang::Ko, text).contains(is_hangul), "{text:?}");
+            assert!(!t(Lang::En, text).contains(is_hangul), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn fills_placeholders_in_any_order() {
+        assert_eq!(
+            fill(Lang::En, Text::DriveFree, &["1 GiB", "2 GiB"]),
+            "1 GiB free of 2 GiB"
+        );
+        assert_eq!(
+            fill(Lang::Ko, Text::DriveFree, &["1 GiB", "2 GiB"]),
+            "2 GiB 중 1 GiB 사용 가능"
+        );
+        // Braces in file names are not placeholders, and a missing value stays visible.
+        assert_eq!(
+            fill(Lang::En, Text::ExportDone, &["{0}.csv"]),
+            "Exported to {0}.csv"
+        );
+        assert_eq!(fill(Lang::En, Text::ExportDone, &[]), "Exported to {0}");
+    }
+
+    #[test]
+    fn formats_numbers() {
+        assert_eq!(size(1536), "1.5 KiB");
+        assert_eq!(size(1023 << 30), "1023.0 GiB");
+        assert_eq!(size((1 << 40) + (1 << 39)), "1.50 TiB");
+        assert_eq!(size(u64::MAX), "16777215.99 TiB");
+        assert_eq!(signed_size(-2048), "-2.0 KiB");
+        assert_eq!(signed_size(i64::MIN), "-8388608.00 TiB");
+        for (number, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1000, "1,000"),
+            (1_234_567, "1,234,567"),
+        ] {
+            assert_eq!(count(number), text);
+        }
+        assert_eq!(percent(0.1234), "12.3%");
+        assert_eq!(date(0), "");
+        assert_eq!(date(116_444_736_000_000_000), "1970-01-01 00:00");
+    }
+
+    #[test]
+    fn chooses_the_first_known_language() {
+        let tags = |tags: &[&str]| -> Vec<String> { tags.iter().map(|t| t.to_string()).collect() };
+        assert_eq!(Lang::choose(&tags(&["ko-KR", "en-US"])), Lang::Ko);
+        assert_eq!(Lang::choose(&tags(&["ja", "KO", "en"])), Lang::Ko);
+        assert_eq!(Lang::choose(&tags(&["de-DE"])), Lang::En);
+        assert_eq!(Lang::choose(&[]), Lang::En);
+        // Konkani is not Korean.
+        assert_eq!(Lang::from_tag("kok-IN"), None);
+        for lang in [Lang::Ko, Lang::En] {
+            assert_eq!(Lang::from_tag(lang.tag()), Some(lang));
+        }
+    }
+
+    #[test]
+    fn names_the_marks() {
+        let flags = NodeFlags::ONLINE_ONLY
+            .union(NodeFlags::SPARSE)
+            .union(NodeFlags::ESTIMATED);
+        assert_eq!(marks(flags), [Text::MarkOnlineOnly, Text::MarkSparse]);
+    }
+}
