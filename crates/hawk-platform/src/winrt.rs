@@ -20,6 +20,25 @@ pub fn recycle_file(path: &Path) -> Result<(), PlatformError> {
     imp::recycle_file(path)
 }
 
+/// What [`delete_item`] asks Windows to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteMode {
+    /// `StorageDeleteOption::Default`. Windows may still delete permanently without
+    /// saying so (see [`recycle_file`]): prove beforehand that it recycles there.
+    Recycle,
+    /// `StorageDeleteOption::PermanentDelete`.
+    Permanent,
+}
+
+/// Deletes a file, or a folder with its contents. **Blocking.**
+///
+/// Fails without deleting when the object Windows opened reports another path than
+/// `path`, for example because `path` contains a short (8.3) name. The caller must have
+/// ruled out links: how `DeleteAsync` treats them is not documented.
+pub fn delete_item(path: &Path, is_dir: bool, mode: DeleteMode) -> Result<(), PlatformError> {
+    imp::delete_item(path, is_dir, mode)
+}
+
 /// The `System.FileAllocationSize` property of a file, in bytes. **Blocking.**
 pub fn file_allocation_size(path: &Path) -> Result<u64, PlatformError> {
     imp::file_allocation_size(path)
@@ -47,8 +66,10 @@ mod imp {
     use windows::Storage::{StorageDeleteOption, StorageFile, StorageFolder};
     use windows::core::{HSTRING, IInspectable, Interface};
 
+    use super::DeleteMode;
     use crate::error::PlatformError;
     use crate::path::plain_path;
+    use crate::recycle_bin::same_path;
 
     fn failed(error: windows::core::Error) -> PlatformError {
         PlatformError::WinRt {
@@ -81,6 +102,39 @@ mod imp {
             .map_err(failed)?
             .join()
             .map_err(failed)
+    }
+
+    pub fn delete_item(path: &Path, is_dir: bool, mode: DeleteMode) -> Result<(), PlatformError> {
+        let wanted = winrt_path(path)?;
+        let option = match mode {
+            DeleteMode::Recycle => StorageDeleteOption::Default,
+            DeleteMode::Permanent => StorageDeleteOption::PermanentDelete,
+        };
+        let deletion = if is_dir {
+            let folder = StorageFolder::GetFolderFromPathAsync(&wanted)
+                .map_err(failed)?
+                .join()
+                .map_err(failed)?;
+            check_same(&folder.Path().map_err(failed)?, &wanted)?;
+            folder.DeleteAsync(option)
+        } else {
+            let file = file(path)?;
+            check_same(&file.Path().map_err(failed)?, &wanted)?;
+            file.DeleteAsync(option)
+        };
+        deletion.map_err(failed)?.join().map_err(failed)
+    }
+
+    fn check_same(opened: &HSTRING, wanted: &HSTRING) -> Result<(), PlatformError> {
+        if same_path(opened, wanted) {
+            Ok(())
+        } else {
+            Err(PlatformError::InvalidInput(format!(
+                "Windows opened {} instead of {}",
+                opened.to_string_lossy(),
+                wanted.to_string_lossy()
+            )))
+        }
     }
 
     pub fn file_allocation_size(path: &Path) -> Result<u64, PlatformError> {
@@ -188,7 +242,16 @@ mod imp {
 mod imp {
     use std::path::Path;
 
+    use super::DeleteMode;
     use crate::error::PlatformError;
+
+    pub fn delete_item(
+        _path: &Path,
+        _is_dir: bool,
+        _mode: DeleteMode,
+    ) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
 
     pub fn recycle_file(_path: &Path) -> Result<(), PlatformError> {
         Err(PlatformError::Unsupported)

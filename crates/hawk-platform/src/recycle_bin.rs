@@ -7,6 +7,7 @@
 //! (`FILETIME`), then for version 1 a fixed 520-byte UTF-16 path, or for version 2 a `u32`
 //! count of UTF-16 code units (including the terminating zero) followed by the path.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -111,7 +112,7 @@ fn wide(path: &Path) -> Vec<u16> {
 
 /// Upper-cases one code unit where that stays one code unit. This approximates the
 /// volume's own case table, which is enough to match a path that Windows recorded.
-fn fold(unit: u16) -> u16 {
+pub fn fold(unit: u16) -> u16 {
     let Some(ch) = char::from_u32(u32::from(unit)) else {
         return unit;
     };
@@ -122,7 +123,8 @@ fn fold(unit: u16) -> u16 {
     }
 }
 
-fn same_path(left: &[u16], right: &[u16]) -> bool {
+/// Whether two UTF-16 paths are equal, ignoring case as [`fold`] does.
+pub fn same_path(left: &[u16], right: &[u16]) -> bool {
     left.len() == right.len() && left.iter().zip(right).all(|(&a, &b)| fold(a) == fold(b))
 }
 
@@ -154,42 +156,91 @@ pub fn find_entry_in(
     bin: &Path,
     original_path: &Path,
 ) -> Result<Option<RecycledEntry>, PlatformError> {
-    let wanted = wide(original_path);
+    search(bin, &HashSet::new(), original_path)
+}
+
+/// The `$I` files now in the Recycle Bin of `drive`. Taken before a deletion, it lets
+/// [`find_new_entry`] tell the record of that deletion from older ones of the same path.
+pub fn index_files(drive: DriveLetter) -> Result<HashSet<PathBuf>, PlatformError> {
+    if cfg!(windows) {
+        index_files_in(&drive.root().join("$Recycle.Bin"))
+    } else {
+        Err(PlatformError::Unsupported)
+    }
+}
+
+/// [`index_files`] for an explicit `$Recycle.Bin` directory.
+pub fn index_files_in(bin: &Path) -> Result<HashSet<PathBuf>, PlatformError> {
+    let mut files = HashSet::new();
+    for_each_index(bin, |path, _| {
+        files.insert(path);
+    })?;
+    Ok(files)
+}
+
+/// Like [`find_entry`], but considers only `$I` files that are not in `before`.
+pub fn find_new_entry(
+    drive: DriveLetter,
+    before: &HashSet<PathBuf>,
+    original_path: &Path,
+) -> Result<Option<RecycledEntry>, PlatformError> {
+    if cfg!(windows) {
+        search(&drive.root().join("$Recycle.Bin"), before, original_path)
+    } else {
+        Err(PlatformError::Unsupported)
+    }
+}
+
+/// Calls `visit` with the path of every `$I` file and the part of its name after `$I`.
+/// A missing Recycle Bin counts as empty.
+fn for_each_index(bin: &Path, mut visit: impl FnMut(PathBuf, &str)) -> Result<(), PlatformError> {
     let users = match fs::read_dir(bin) {
         Ok(users) => users,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let mut newest: Option<RecycledEntry> = None;
     for user in users.flatten() {
         let Ok(items) = fs::read_dir(user.path()) else {
             continue;
         };
         for item in items.flatten() {
             let name = item.file_name();
-            let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix("$I")) else {
-                continue;
-            };
-            // Unreadable or damaged index files belong to other items; skip them.
-            let Ok(record) = read_index(&item.path()) else {
-                continue;
-            };
-            if !same_path(&record.original_path, &wanted) {
-                continue;
-            }
-            if newest
-                .as_ref()
-                .is_none_or(|best| record.deletion_time >= best.deletion_time)
-            {
-                newest = Some(RecycledEntry {
-                    index_path: item.path(),
-                    data_path: item.path().with_file_name(format!("$R{suffix}")),
-                    original_size: record.original_size,
-                    deletion_time: record.deletion_time,
-                });
+            if let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix("$I")) {
+                visit(item.path(), suffix);
             }
         }
     }
+    Ok(())
+}
+
+fn search(
+    bin: &Path,
+    ignored: &HashSet<PathBuf>,
+    original_path: &Path,
+) -> Result<Option<RecycledEntry>, PlatformError> {
+    let wanted = wide(original_path);
+    let mut newest: Option<RecycledEntry> = None;
+    for_each_index(bin, |index_path, suffix| {
+        if ignored.contains(&index_path) {
+            return;
+        }
+        // Unreadable or damaged index files belong to other items; skip them.
+        let Ok(record) = read_index(&index_path) else {
+            return;
+        };
+        if same_path(&record.original_path, &wanted)
+            && newest
+                .as_ref()
+                .is_none_or(|best| record.deletion_time >= best.deletion_time)
+        {
+            newest = Some(RecycledEntry {
+                data_path: index_path.with_file_name(format!("$R{suffix}")),
+                index_path,
+                original_size: record.original_size,
+                deletion_time: record.deletion_time,
+            });
+        }
+    })?;
     Ok(newest)
 }
 
@@ -356,6 +407,24 @@ mod tests {
         assert_eq!(found.index_path, user.join("$Inew.txt"));
         assert_eq!(found.data_path, user.join("$Rnew.txt"));
         assert_eq!(missing.expect("search"), None);
+    }
+
+    #[test]
+    fn tells_a_new_entry_from_an_older_one_of_the_same_path() {
+        let bin =
+            std::env::temp_dir().join(format!("spacehawk-bin-new-test-{}", std::process::id()));
+        let user = bin.join("S-1-5-21-1");
+        fs::create_dir_all(&user).expect("create bin");
+        let path = Path::new(r"C:\Temp\x.txt");
+        fs::write(user.join("$Iold.txt"), v2(r"C:\Temp\x.txt", 1, 10)).expect("old");
+        let before = index_files_in(&bin);
+        let unchanged = before.as_ref().map(|before| search(&bin, before, path));
+        fs::write(user.join("$Inew.txt"), v2(r"C:\Temp\x.txt", 2, 5)).expect("new");
+        let found = before.as_ref().map(|before| search(&bin, before, path));
+        fs::remove_dir_all(&bin).expect("remove bin");
+        assert_eq!(unchanged.expect("list").expect("search"), None);
+        let found = found.expect("list").expect("search").expect("entry");
+        assert_eq!(found.index_path, user.join("$Inew.txt"));
     }
 
     #[test]

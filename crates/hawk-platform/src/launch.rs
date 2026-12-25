@@ -1,10 +1,11 @@
 //! The one place that starts external programs.
 //!
-//! Programs are started by absolute path from `System32`, with each argument passed
-//! separately; no shell string is ever assembled.
+//! Programs are started by absolute path from the Windows folder, with each argument
+//! passed separately; no shell string is ever assembled.
 //!
-//! [`list_shadow_storage`] is the only one for application features (KICKOFF section 4).
-//! The others run `fsutil` or `cmd /C mklink`, which KICKOFF section 10 allows **for tests
+//! [`list_shadow_storage`], [`reveal_in_explorer`] and [`open_terminal`] are for application
+//! features (KICKOFF sections 3 and 4). The other
+//! functions run `fsutil` or `cmd /C mklink`, which KICKOFF section 10 allows **for tests
 //! only** (including the feasibility checks). Application features must not call them.
 
 use std::path::Path;
@@ -32,6 +33,24 @@ pub fn list_shadow_storage(
     limit: Duration,
 ) -> Result<CommandOutput, PlatformError> {
     imp::list_shadow_storage(drive, limit)
+}
+
+/// Opens File Explorer with `path` selected in its folder; a drive root is opened itself.
+/// Returns once Explorer was started, which does not prove that it showed the item.
+///
+/// Refuses paths that Explorer could misread: relative and device paths, more than 259
+/// characters, quotes or control characters, names ending in a dot or a space.
+pub fn reveal_in_explorer(path: &Path) -> Result<(), PlatformError> {
+    imp::reveal_in_explorer(path)
+}
+
+/// Opens Windows PowerShell in a new window with `dir` as its current folder. The path is
+/// never part of a command line. The terminal has the rights of this process.
+///
+/// Refuses the same paths as [`reveal_in_explorer`], and folders whose path is too long
+/// to be the current folder of a process (more than 247 characters).
+pub fn open_terminal(dir: &Path) -> Result<(), PlatformError> {
+    imp::open_terminal(dir)
 }
 
 /// Runs `fsutil sparse setflag <path>`. **For tests only** (KICKOFF section 10).
@@ -63,6 +82,7 @@ pub fn make_junction(link: &Path, target: &Path) -> Result<CommandOutput, Platfo
 #[cfg(windows)]
 mod imp {
     use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -88,6 +108,99 @@ mod imp {
             limit,
         )?;
         succeeded(&program, output)
+    }
+
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    /// Explorer ignores longer paths and opens some other folder.
+    const MAX_EXPLORER_PATH: usize = 259;
+    const MAX_CURRENT_DIR: usize = 247;
+
+    pub fn reveal_in_explorer(path: &Path) -> Result<(), PlatformError> {
+        let path = shell_path(path, MAX_EXPLORER_PATH)?;
+        // Missing items would make Explorer open an unrelated folder.
+        std::fs::symlink_metadata(&path)?;
+        let mut command = Command::new(windows_program(
+            std::env::var_os("SystemRoot"),
+            Path::new("explorer.exe"),
+        )?);
+        if path.parent().is_none() {
+            command.arg(&path);
+        } else {
+            command.raw_arg(select_argument(&path));
+        }
+        start(&mut command)
+    }
+
+    pub fn open_terminal(dir: &Path) -> Result<(), PlatformError> {
+        let dir = shell_path(dir, MAX_CURRENT_DIR)?;
+        if !std::fs::metadata(&dir)?.is_dir() {
+            return Err(PlatformError::InvalidInput(format!(
+                "not a folder: {}",
+                dir.display()
+            )));
+        }
+        let program = windows_program(
+            std::env::var_os("SystemRoot"),
+            Path::new(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        )?;
+        start(
+            Command::new(program)
+                .arg("-NoLogo")
+                .current_dir(dir)
+                .creation_flags(CREATE_NEW_CONSOLE),
+        )
+    }
+
+    /// `/select,"<path>"`. Explorer splits its command line at commas outside quotes and
+    /// does not know the backslash escapes that `Command::arg` produces, so the quotes go
+    /// around the path only. [`shell_path`] has made sure that it contains none itself.
+    pub(super) fn select_argument(path: &Path) -> OsString {
+        let mut argument = OsString::from("/select,\"");
+        argument.push(path);
+        argument.push("\"");
+        argument
+    }
+
+    /// A plain absolute path without anything that would make a program see another path.
+    pub(super) fn shell_path(path: &Path, max_len: usize) -> Result<PathBuf, PlatformError> {
+        const BACKSLASH: u16 = b'\\' as u16;
+        let refused = |why: &str| {
+            Err(PlatformError::InvalidInput(format!(
+                "{why}: {}",
+                path.display()
+            )))
+        };
+        let plain = absolute(path)?;
+        let wide: Vec<u16> = plain.as_os_str().encode_wide().collect();
+        if wide.len() > max_len {
+            return refused("path is too long");
+        }
+        // The rest of a plain path has no `?`; `\\.\` starts a device path.
+        if wide.starts_with(&[BACKSLASH, BACKSLASH, u16::from(b'.')])
+            || wide
+                .iter()
+                .any(|&unit| unit < 32 || b"\"/<>|?*".iter().any(|&b| u16::from(b) == unit))
+        {
+            return refused("path has characters that cannot be passed on");
+        }
+        let body = wide.strip_suffix(&[BACKSLASH]).unwrap_or(&wide);
+        if body
+            .split(|&unit| unit == BACKSLASH)
+            .any(|name| matches!(name.last(), Some(&last) if last == u16::from(b'.') || last == u16::from(b' ')))
+        {
+            return refused("path has a name ending in a dot or a space");
+        }
+        Ok(plain)
+    }
+
+    /// Starts a program and does not wait for it.
+    fn start(command: &mut Command) -> Result<(), PlatformError> {
+        let mut child = command.spawn()?;
+        std::thread::spawn(move || {
+            // The exit code says nothing: Explorer returns 1 on success.
+            let _ = child.wait();
+        });
+        Ok(())
     }
 
     pub fn set_sparse_flag(path: &Path) -> Result<CommandOutput, PlatformError> {
@@ -178,6 +291,14 @@ mod imp {
         system_root: Option<OsString>,
         name: &str,
     ) -> Result<PathBuf, PlatformError> {
+        windows_program(system_root, &Path::new("System32").join(name))
+    }
+
+    /// `<SystemRoot>\<relative>`, which must exist.
+    fn windows_program(
+        system_root: Option<OsString>,
+        relative: &Path,
+    ) -> Result<PathBuf, PlatformError> {
         let root = system_root
             .map(PathBuf::from)
             .ok_or_else(|| PlatformError::InvalidInput("SystemRoot is not set".to_string()))?;
@@ -186,7 +307,7 @@ mod imp {
                 "SystemRoot is not an absolute path".to_string(),
             ));
         }
-        let program = root.join("System32").join(name);
+        let program = root.join(relative);
         if program.is_file() {
             Ok(program)
         } else {
@@ -325,6 +446,14 @@ mod imp {
         Err(PlatformError::Unsupported)
     }
 
+    pub fn reveal_in_explorer(_path: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
+    pub fn open_terminal(_dir: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
     pub fn set_sparse_flag(_path: &Path) -> Result<CommandOutput, PlatformError> {
         Err(PlatformError::Unsupported)
     }
@@ -344,7 +473,7 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::imp::{mklink_path, system32_program};
+    use super::imp::{mklink_path, select_argument, shell_path, system32_program};
     use super::limited;
     use std::ffi::OsString;
     use std::io::ErrorKind;
@@ -373,6 +502,42 @@ mod tests {
         assert!(mklink_path(Path::new(r"C:\Temp\a&b")).is_err());
         assert!(mklink_path(Path::new(r"C:\Temp\%TEMP%")).is_err());
         assert!(mklink_path(Path::new("relative")).is_err());
+    }
+
+    #[test]
+    fn quotes_only_the_path_for_explorer() {
+        let path = shell_path(Path::new(r"C:\a b\c,d=e.txt"), 259).unwrap();
+        assert_eq!(select_argument(&path), r#"/select,"C:\a b\c,d=e.txt""#);
+    }
+
+    #[test]
+    fn refuses_paths_that_explorer_could_misread() {
+        for path in [
+            r"C:\",
+            r"C:\a\",
+            r"\\?\C:\a",
+            r"\\server\share\a.txt",
+            r"C:\\a",
+        ] {
+            assert!(shell_path(Path::new(path), 259).is_ok(), "{path}");
+        }
+        let long = format!(r"C:\{}", "a".repeat(300));
+        for path in [
+            "a",
+            r"C:a",
+            r"\a",
+            "C:/a",
+            r"C:\a\..",
+            r"C:\a.",
+            r"C:\a \b",
+            "C:\\a\"b",
+            "C:\\a\nb",
+            r"\\.\C:\a",
+            r"\\?\Volume{0}\a",
+            &long,
+        ] {
+            assert!(shell_path(Path::new(path), 259).is_err(), "{path}");
+        }
     }
 
     #[test]
