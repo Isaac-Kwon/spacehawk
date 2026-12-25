@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 hawk-model = { workspace = true }
+hawk-platform = { workspace = true }

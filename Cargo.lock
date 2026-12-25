@@ -46,6 +46,7 @@ name = "hawk-scan"
 version = "0.1.0"
 dependencies = [
  "hawk-model",
+ "hawk-platform",
 ]
 
 [[package]]
