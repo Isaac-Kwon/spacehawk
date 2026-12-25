@@ -222,7 +222,7 @@ fn table(tree: &Tree, ids: &[NodeId], relative: bool) -> Vec<String> {
 }
 
 /// The name of a node with a trailing separator for folders and its markers.
-fn label(tree: &Tree, id: NodeId, relative: bool) -> String {
+pub(crate) fn label(tree: &Tree, id: NodeId, relative: bool) -> String {
     let name = if relative {
         let parts: Vec<String> = tree
             .path_components(id)
