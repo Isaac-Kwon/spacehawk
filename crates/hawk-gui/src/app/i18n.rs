@@ -435,6 +435,8 @@ texts! {
         "Items moved to the Recycle Bin free space only after you empty it. Files shared by hard links free space only when the last link is gone.";
     RemoveFromBasket: "바구니에서 빼기", "Remove";
     EmptyBasket: "바구니 비우기", "Empty basket";
+    // ui-changes
+    Snapshots: "스냅샷", "Snapshots";
 }
 
 /// The text in the given language.
