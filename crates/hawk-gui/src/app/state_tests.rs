@@ -967,3 +967,103 @@ fn progress_counts_the_finished_drives() {
     assert_eq!(progress(5, 10, (1, 2)).fraction(), Some(0.75));
     assert_eq!(progress(20, 10, (1, 2)).fraction(), Some(1.0));
 }
+
+#[test]
+fn the_view_of_the_treemap_is_remembered() {
+    let mut state = new_state();
+    assert!(state.treemap_blocks, "blocks come first");
+    let effects = state.handle(Action::SetTreemapBlocks(false));
+    let [Effect::SaveSettings { settings, .. }] = effects.as_slice() else {
+        panic!("saved");
+    };
+    assert!(!state.treemap_blocks && !settings.treemap_blocks);
+    let (next, _) = AppState::new((**settings).clone(), Lang::En);
+    assert!(!next.treemap_blocks);
+}
+
+#[test]
+fn blocks_are_split_and_merged() {
+    let mut state = scanned(sample(r"C:\data"));
+    let tree = tree_of(&state);
+    let (big, small) = (find(&tree, &["big"]), find(&tree, &["small"]));
+    let deep = find(&tree, &["big", "deep"]);
+    assert!(state.open_blocks.is_empty());
+
+    // Files and ids that do not exist cannot be split.
+    for id in [find(&tree, &["note.txt"]), NodeId(u32::MAX)] {
+        assert!(act(&mut state, Action::SplitBlock(id)).is_empty());
+        act(&mut state, Action::MergeBlock(id));
+    }
+    assert!(state.open_blocks.is_empty());
+
+    act(&mut state, Action::SplitBlock(small));
+    act(&mut state, Action::SplitBlock(big));
+    act(&mut state, Action::SplitBlock(deep));
+    let open = Arc::clone(&state.open_blocks);
+    assert_eq!(*open, BTreeSet::from([big, small, deep]));
+    act(&mut state, Action::SplitBlock(deep));
+    assert!(Arc::ptr_eq(&state.open_blocks, &open), "nothing to redraw");
+
+    // Merging forgets what is inside, so that splitting again shows one level.
+    act(&mut state, Action::MergeBlock(big));
+    assert_eq!(*state.open_blocks, BTreeSet::from([small]));
+    act(&mut state, Action::MergeBlock(big));
+    act(&mut state, Action::SplitBlock(big));
+    assert_eq!(*state.open_blocks, BTreeSet::from([big, small]));
+    act(&mut state, Action::MergeAllBlocks);
+    assert!(state.open_blocks.is_empty());
+}
+
+#[test]
+fn splitting_a_hidden_folder_opens_the_way_to_it() {
+    let mut state = scanned(sample(r"C:\data"));
+    let tree = tree_of(&state);
+    let (big, deep) = (find(&tree, &["big"]), find(&tree, &["big", "deep"]));
+    act(&mut state, Action::SplitBlock(deep));
+    assert_eq!(*state.open_blocks, BTreeSet::from([big, deep]));
+
+    // The zoomed folder is open anyway and is not remembered.
+    act(&mut state, Action::MergeAllBlocks);
+    act(&mut state, Action::ZoomIn(big));
+    act(&mut state, Action::SplitBlock(deep));
+    assert_eq!(*state.open_blocks, BTreeSet::from([deep]));
+    act(&mut state, Action::SplitBlock(big));
+    assert_eq!(*state.open_blocks, BTreeSet::from([deep]));
+
+    // From further out, what was split can still be seen.
+    act(&mut state, Action::ZoomOut);
+    assert_eq!(*state.open_blocks, BTreeSet::from([big, deep]));
+}
+
+#[test]
+fn split_blocks_survive_a_new_tree_but_not_a_new_target() {
+    let mut state = scanned(sample(r"C:\data"));
+    let tree = tree_of(&state);
+    act(
+        &mut state,
+        Action::SplitBlock(find(&tree, &["big", "deep"])),
+    );
+    act(&mut state, Action::SplitBlock(find(&tree, &["small"])));
+
+    // The same names under other ids; `small` is now a file and `deep` is gone.
+    let mut new = Tree::new(&wide(r"C:\data"));
+    let root = new.root();
+    add(&mut new, root, "small", NodeKind::File, 5, 0);
+    let big = add(&mut new, root, "big", NodeKind::Dir, 0, 0);
+    add(&mut new, big, "y.txt", NodeKind::File, 100, 0);
+    let (generation, _, _) = scan_effect(state.handle(Action::RefreshAll));
+    let mut effects = state.handle(Action::ScanFinished {
+        generation,
+        output: output(new),
+    });
+    // A block that is merged before the answer is there stays merged.
+    let adopted = answer(effects.pop().expect("an effect")).unwrap_or_else(|_| panic!("computed"));
+    act(&mut state, Action::MergeAllBlocks);
+    act(&mut state, Action::SplitBlock(find(&tree, &["big"])));
+    act(&mut state, adopted);
+    assert!(!Arc::ptr_eq(&tree_of(&state), &tree));
+    assert_eq!(*state.open_blocks, BTreeSet::from([big]));
+
+    state.handle(Action::Scan(folder(r"C:\other")));
+    assert!(state.open_blocks.is_empty());
+}

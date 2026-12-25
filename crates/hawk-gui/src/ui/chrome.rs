@@ -1,6 +1,7 @@
 //! The parts around the panels: top bar, filter fields, notice, status bar and menus.
 
 use hawk_actions::How;
+use hawk_model::NodeKind;
 use windows_reactor::*;
 
 use super::root::{Message, Root, Ui};
@@ -29,10 +30,14 @@ pub(crate) enum Command {
     ClearHighlight,
     /// Switches the colours of the treemap between age and extension.
     TreemapColors,
+    /// Switches the treemap between folder blocks and all files.
+    TreemapBlocks,
+    /// Splits the selected folder in the block view, or merges it again.
+    ToggleBlock,
 }
 
 impl Command {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::ShowInExplorer,
         Self::CopyPath,
         Self::OpenTerminal,
@@ -49,6 +54,8 @@ impl Command {
         Self::Settings,
         Self::ClearHighlight,
         Self::TreemapColors,
+        Self::TreemapBlocks,
+        Self::ToggleBlock,
     ];
 
     fn facts(self) -> (&'static str, Text) {
@@ -69,6 +76,8 @@ impl Command {
             Self::Settings => ("settings", Text::Settings),
             Self::ClearHighlight => ("clear-highlight", Text::ClearHighlight),
             Self::TreemapColors => ("treemap-colors", Text::ColorByAge),
+            Self::TreemapBlocks => ("treemap-blocks", Text::FolderBlocks),
+            Self::ToggleBlock => ("toggle-block", Text::SplitBlock),
         }
     }
 
@@ -83,6 +92,8 @@ impl Command {
         let (key, text) = match self.facts() {
             // Menus have no check marks, so the item names what it changes to.
             (key, Text::ColorByAge) if state.treemap_age => (key, Text::ColorByExtension),
+            (key, Text::FolderBlocks) if state.treemap_blocks => (key, Text::FullTreemap),
+            (key, Text::SplitBlock) if is_split(state) => (key, Text::MergeBlock),
             facts => facts,
         };
         let label = t(state.lang, text);
@@ -94,12 +105,25 @@ impl Command {
     }
 }
 
+fn is_split(state: &AppState) -> bool {
+    state
+        .selected
+        .is_some_and(|id| state.open_blocks.contains(&id))
+}
+
 /// The context menu of the folder tree, the large files, the hints and the treemap.
 ///
 /// `on_entry` is false only when something else than an entry is marked in the list. An
 /// empty selection does not count, because the right click that opens the menu makes one.
 pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext<Root>) -> Menu {
     let quiet = on_entry && !state.is_busy();
+    let is_file = state
+        .tree
+        .as_ref()
+        .zip(state.selected)
+        .is_some_and(|(tree, id)| tree.kind(id) == NodeKind::File);
+    let is_zoomed = state.selected == Some(state.zoom);
+    let on_block = on_entry && state.treemap_blocks && !is_file && !is_zoomed;
     Menu::new(
         [
             Command::ShowInExplorer.item(state, on_entry),
@@ -109,6 +133,9 @@ pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext
             Command::ZoomIn.item(state, on_entry),
             Command::ZoomOut.item(state, true),
             Command::ZoomReset.item(state, true),
+            // The keyboard's way to the blocks: the map cannot take Enter from its buttons.
+            Command::ToggleBlock.item(state, on_block),
+            Command::TreemapBlocks.item(state, true),
             Command::TreemapColors.item(state, true),
             Command::RefreshSelected.item(state, quiet),
             MenuItem::separator("line-2"),
@@ -139,6 +166,7 @@ fn more_menu(state: &AppState, context: &ViewContext<Root>) -> Menu {
             Command::ExportCsv.item(state, export),
             Command::ExportJson.item(state, export),
             MenuItem::separator("line-2"),
+            Command::TreemapBlocks.item(state, true),
             Command::TreemapColors.item(state, true),
             Command::Settings.item(state, true),
         ],
@@ -461,6 +489,9 @@ pub(crate) fn command_action(command: Command, state: &AppState) -> Option<Actio
         Command::Settings => Action::OpenDialog(SimpleDialog::Settings),
         Command::ClearHighlight => Action::HighlightExtension(None),
         Command::TreemapColors => Action::SetTreemapAge(!state.treemap_age),
+        Command::TreemapBlocks => Action::SetTreemapBlocks(!state.treemap_blocks),
+        Command::ToggleBlock if is_split(state) => Action::MergeBlock(state.selected?),
+        Command::ToggleBlock => Action::SplitBlock(state.selected?),
         Command::ZoomIn => Action::ZoomIn(state.selected?),
     })
 }

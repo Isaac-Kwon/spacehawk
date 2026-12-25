@@ -449,6 +449,16 @@ texts! {
     AgeUnderTwoYears: "2년 미만", "Under 2 years";
     AgeOlder: "2년 이상", "2 years or more";
     AgeUnknown: "알 수 없음", "Unknown";
+    FolderBlocks: "폴더 블록 보기", "Folder blocks";
+    FullTreemap: "전체 보기", "All files";
+    SplitBlock: "블록 쪼개기", "Split block";
+    MergeBlock: "블록 합치기", "Merge block";
+    MergeAllBlocks: "모두 합치기", "Merge all";
+    BlockSplitHint: "클릭하면 하위로 쪼갭니다.", "Click to split this block.";
+    BlockMergeHint: "이름 줄을 클릭하면 다시 합칩니다.", "Click the title bar to merge this block.";
+    BlockZoomHint: "클릭하면 이 폴더로 확대합니다.", "Click to zoom into this folder.";
+    TreemapBlocksHelp: "블록의 넓이는 디스크 할당 크기입니다. 폴더 블록을 클릭하면 하위로 쪼개지고, 이름 줄을 클릭하면 다시 합쳐집니다. 같은 내용을 폴더 목록에서도 볼 수 있습니다.",
+        "The area of each block is its size on disk. Click a folder to split it, and its title bar to merge it again. The folder list shows the same items.";
 }
 
 /// The text in the given language.

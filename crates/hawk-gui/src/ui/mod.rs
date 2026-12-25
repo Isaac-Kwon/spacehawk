@@ -2,6 +2,7 @@
 //! and turn input into its actions.
 
 mod basket;
+mod blocks;
 mod changes;
 mod chrome;
 mod cleanup;

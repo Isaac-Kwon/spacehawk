@@ -85,11 +85,11 @@ pub struct Item<Id> {
 
 /// A rectangle given by its edges, in `f64` so that rounding errors stay small.
 #[derive(Clone, Copy)]
-struct Edges {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
+pub(crate) struct Edges {
+    pub(crate) x0: f64,
+    pub(crate) y0: f64,
+    pub(crate) x1: f64,
+    pub(crate) y1: f64,
 }
 
 impl Edges {
@@ -104,7 +104,7 @@ impl Edges {
     }
 
     /// The area inside `rect` after removing `padding` on every side.
-    fn inner(rect: Rect, padding: f64) -> Edges {
+    pub(crate) fn inner(rect: Rect, padding: f64) -> Edges {
         let (x, y) = (f64::from(rect.x), f64::from(rect.y));
         Edges {
             x0: x + padding,
@@ -112,6 +112,12 @@ impl Edges {
             x1: x + f64::from(rect.w) - padding,
             y1: y + f64::from(rect.h) - padding,
         }
+    }
+
+    /// Whether a directory with this area inside is subdivided.
+    pub(crate) fn has_room(self, min_side: f64) -> bool {
+        let (width, height) = (self.x1 - self.x0, self.y1 - self.y0);
+        width > 0.0 && height > 0.0 && width >= min_side && height >= min_side
     }
 }
 
@@ -156,6 +162,21 @@ pub fn layout_until<S: TreeSource>(
     options: &LayoutOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<Item<S::Id>>> {
+    let padding = non_negative(options.padding);
+    let inner = |rect, _| Edges::inner(rect, padding);
+    layout_inside(source, root, bounds, options, &inner, cancelled)
+}
+
+/// Like [`layout_until`], but `inner` says which part of a directory with the given
+/// rectangle and depth its contents may fill; `options.padding` is not used.
+pub(crate) fn layout_inside<S: TreeSource>(
+    source: &S,
+    root: S::Id,
+    bounds: Rect,
+    options: &LayoutOptions,
+    inner: &dyn Fn(Rect, u16) -> Edges,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<Item<S::Id>>> {
     let mut items = Vec::new();
     let finite = [
         bounds.x,
@@ -181,7 +202,6 @@ pub fn layout_until<S: TreeSource>(
     });
 
     let min_side = non_negative(options.min_side);
-    let padding = non_negative(options.padding);
     let mut children: Vec<S::Id> = Vec::new();
     let mut entries: Vec<Entry<S::Id>> = Vec::new();
 
@@ -200,11 +220,11 @@ pub fn layout_until<S: TreeSource>(
         let Some(depth) = item.depth.checked_add(1) else {
             continue;
         };
-        let area = Edges::inner(item.rect, padding);
-        let (width, height) = (area.x1 - area.x0, area.y1 - area.y0);
-        if width <= 0.0 || height <= 0.0 || width < min_side || height < min_side {
+        let area = inner(item.rect, item.depth);
+        if !area.has_room(min_side) {
             continue;
         }
+        let (width, height) = (area.x1 - area.x0, area.y1 - area.y0);
 
         children.clear();
         source.children(item.id, &mut children);

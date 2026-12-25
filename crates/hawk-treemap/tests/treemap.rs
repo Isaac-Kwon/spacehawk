@@ -20,6 +20,7 @@ fn options(zoom: NodeId) -> MapOptions {
         unexplained: 0,
         dark: false,
         color: Default::default(),
+        blocks: None,
     }
 }
 
@@ -334,7 +335,7 @@ fn files_are_coloured_by_extension_or_by_age() {
     };
     let by_age = MapOptions {
         color: ColorBy::Age { now },
-        ..by_extension
+        ..by_extension.clone()
     };
     let (extension_map, age_map) = (build(&tree, by_extension), build(&tree, by_age));
     assert_eq!(extension_map.items(), age_map.items());

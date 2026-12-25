@@ -302,6 +302,15 @@ impl Root {
             TreemapEvent::Hover(id) => Action::Hover(id),
             TreemapEvent::ZoomOut => Action::ZoomOut,
             TreemapEvent::ClearHighlight => Action::HighlightExtension(None),
+            TreemapEvent::Split(_, revision) | TreemapEvent::Merge(_, revision)
+                if revision != self.state.tree_revision =>
+            {
+                return;
+            }
+            TreemapEvent::Split(id, _) => Action::SplitBlock(id),
+            TreemapEvent::Merge(id, _) => Action::MergeBlock(id),
+            TreemapEvent::MergeAll => Action::MergeAllBlocks,
+            TreemapEvent::ShowBlocks(show) => Action::SetTreemapBlocks(show),
         };
         self.act(action, context);
     }

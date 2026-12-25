@@ -199,6 +199,8 @@ pub(crate) struct Settings {
     pub(crate) show_unexplained: bool,
     /// Whether the treemap shows ages instead of extensions.
     pub(crate) treemap_age: bool,
+    /// Whether the treemap shows folders as blocks that are split one by one.
+    pub(crate) treemap_blocks: bool,
     /// Whether to explain administrator rights before scanning a drive without them.
     pub(crate) admin_notice: bool,
     /// How the window is divided.
@@ -219,6 +221,7 @@ impl Default for Settings {
             show_free: false,
             show_unexplained: false,
             treemap_age: false,
+            treemap_blocks: true,
             admin_notice: true,
             panels: Panels::default(),
             window: None,
@@ -266,6 +269,7 @@ impl Settings {
             "show_free" => self.show_free = flag(self.show_free),
             "show_unexplained" => self.show_unexplained = flag(self.show_unexplained),
             "treemap_age" => self.treemap_age = flag(self.treemap_age),
+            "treemap_blocks" => self.treemap_blocks = flag(self.treemap_blocks),
             "admin_notice" => self.admin_notice = flag(self.admin_notice),
             "panel.tree_width" => self.panels.tree_width = share(self.panels.tree_width),
             "panel.top_height" => self.panels.top_height = share(self.panels.top_height),
@@ -311,6 +315,7 @@ impl Settings {
             ("show_free", yes(self.show_free).to_string()),
             ("show_unexplained", yes(self.show_unexplained).to_string()),
             ("treemap_age", yes(self.treemap_age).to_string()),
+            ("treemap_blocks", yes(self.treemap_blocks).to_string()),
             ("admin_notice", yes(self.admin_notice).to_string()),
             ("panel.tree_width", self.panels.tree_width.to_string()),
             ("panel.top_height", self.panels.top_height.to_string()),
@@ -392,6 +397,7 @@ mod tests {
             show_free: true,
             show_unexplained: true,
             treemap_age: true,
+            treemap_blocks: false,
             admin_notice: false,
             panels: Panels {
                 tree_width: 400,
@@ -447,6 +453,13 @@ mod tests {
         assert!(!Settings::parse(old).treemap_age);
         assert!(!Settings::parse("treemap_age=perhaps").treemap_age);
         assert!(Settings::parse("treemap_age=yes").treemap_age);
+    }
+
+    #[test]
+    fn the_treemap_starts_with_folder_blocks() {
+        assert!(Settings::parse("treemap_age=yes\n").treemap_blocks);
+        assert!(Settings::parse("treemap_blocks=perhaps").treemap_blocks);
+        assert!(!Settings::parse("treemap_blocks=no").treemap_blocks);
     }
 
     #[test]

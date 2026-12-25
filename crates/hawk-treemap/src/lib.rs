@@ -12,6 +12,7 @@
 //! Treemaps" (2000). Nothing here uses recursion, so arbitrarily deep trees are safe.
 
 mod age;
+mod blocks;
 mod color;
 mod index;
 mod layout;
@@ -21,6 +22,7 @@ mod render;
 mod vision;
 
 pub use age::AgeBand;
+pub use blocks::{BlockClick, Blocks};
 pub use color::{extension_color, extension_of};
 pub use index::HitIndex;
 pub use layout::{Item, LayoutOptions, Rect, TreeSource, hit_test, layout, layout_until};

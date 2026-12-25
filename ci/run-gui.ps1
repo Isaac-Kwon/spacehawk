@@ -89,6 +89,45 @@ function Save-Screenshot([string]$Path) {
     }
 }
 
+# Setting the cursor position raises no pointer events, so the click is injected with the
+# WinRT InputInjector, as in run-feasibility.ps1. Only on CI: it takes over the mouse.
+$injector = $null
+if ($onCi -and $desktopAvailable) {
+    try {
+        $injectorType = [Windows.UI.Input.Preview.Injection.InputInjector, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $mouseInfoType = [Windows.UI.Input.Preview.Injection.InjectedInputMouseInfo, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $mouseOptionsType = [Windows.UI.Input.Preview.Injection.InjectedInputMouseOptions, Windows.UI.Input.Preview.Injection, ContentType = WindowsRuntime]
+        $injector = $injectorType::TryCreate()
+    }
+    catch {
+        Add-Note "No mouse input can be injected: $($_.Exception.Message)"
+    }
+}
+
+function Send-Mouse([string]$Option, [int]$DeltaX) {
+    $info = [Activator]::CreateInstance($script:mouseInfoType)
+    $info.MouseOptions = [Enum]::Parse($script:mouseOptionsType, $Option)
+    $info.DeltaX = $DeltaX
+    $list = [Activator]::CreateInstance([System.Collections.Generic.List`1].MakeGenericType($script:mouseInfoType))
+    $list.Add($info)
+    $script:injector.InjectMouseInput($list)
+}
+
+function Send-Click([int]$X, [int]$Y) {
+    if ($null -eq $script:injector) { return }
+    try {
+        [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($X, $Y)
+        Send-Mouse 'Move' 2
+        Start-Sleep -Milliseconds 60
+        Send-Mouse 'LeftDown' 0
+        Start-Sleep -Milliseconds 40
+        Send-Mouse 'LeftUp' 0
+    }
+    catch {
+        Add-Note "Injecting a click failed: $($_.Exception.Message)"
+    }
+}
+
 # Quotes one argument for a Windows command line. Start-Process in Windows PowerShell
 # joins its argument list with spaces and adds no quotes of its own.
 function ConvertTo-Argument([string]$Value) {
@@ -185,6 +224,7 @@ function Invoke-GuiSmoke([string]$Name, [string]$Dir, [int]$AutoExitMs) {
         $since = 0
         $number = 0
         $taken = $true
+        $clicked = $true
         $scanShots = 0
         $nextScanShot = 1000
         while ($watch.ElapsedMilliseconds -lt $limitMs) {
@@ -196,6 +236,15 @@ function Invoke-GuiSmoke([string]$Name, [string]$Dir, [int]$AutoExitMs) {
                 $since = $now
                 $number++
                 $taken = $false
+                $clicked = $false
+            }
+            # The largest block is at the left of the map, its title bar at the top. These
+            # places are those of the 1024 x 768 screen of the runners.
+            if (-not $clicked -and $now - $since -ge 700) {
+                $clicked = $true
+                if ($shown -ceq 'click_block') { Send-Click 200 600 }
+                if ($shown -ceq 'click_title') { Send-Click 200 487 }
+                if ($shown -ceq 'full_treemap') { Send-Click 512 14 }
             }
             if ($shown -ceq 'scan') {
                 # Partial results: the first ones early, later ones rarely.
@@ -353,6 +402,7 @@ try {
         if ($onCi) {
             $lines = @(Read-Lines (Join-Path $OutDir 'smoke-fixture.txt'))
             foreach ($wanted in '^old_files: ok, [1-9]', '^builds: ok, [1-9]', '^basket: ok, 3 ',
+                '^click_block: ok, 1 split', '^click_title: ok, merged',
                 '^compare: ok, [1-9]', '^compare_folder: ok, [1-9]') {
                 $found = @($lines | Where-Object { $_ -cmatch $wanted }).Count -gt 0
                 [void]$results.Add([pscustomobject]@{

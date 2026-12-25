@@ -34,6 +34,8 @@ first start.
   labelled as estimates. Skipped folders are listed.
 - **Explore.** A folder tree, a treemap, file extensions and the largest files, with a filter
   by name, extension, size and date. The treemap can color files by type or by age.
+  It starts with the top-level folders as named blocks: click a block to split it in place,
+  click its title bar to merge it again, or switch to a view of all files at once.
 - **Used space.** Compares the scan of a drive with the usage that Windows reports, and shows
   what remains unexplained.
 - **Clean up.** Hints about data that often takes a lot of space, files and folders in which
@@ -90,7 +92,8 @@ No WinDirStat or Space Investigator source code or icons are used.
 - In the application data folders (`%LOCALAPPDATA%`, `%APPDATA%`) Windows deletes without using
   the Recycle Bin, so "Move to Recycle Bin" is refused there.
 - Links, folders that contain links, online-only files and network locations cannot be deleted.
-- The treemap zooms with double-click and buttons, not with the mouse wheel.
+- The treemap zooms with double-click (in the view of all files) and buttons, not with the mouse
+  wheel.
 - Screen readers get no list structure from the lists.
 - Between the last check of an item and its deletion a very short moment remains in which it
   could change.

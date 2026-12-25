@@ -245,6 +245,51 @@ pub fn render_shaded<Id>(
     Some(buffer)
 }
 
+/// Draws lines 1 pixel wide over the output of [`render_shaded`]: `gap` along the right and
+/// bottom edges of leaf cells, and `line` around subdivided items except the root. Cells
+/// under 3 x 3 pixels get none. `width` is that of the bitmap.
+pub(crate) fn render_borders<Id>(
+    buffer: &mut [u8],
+    items: &[Item<Id>],
+    width: u32,
+    gap: [u8; 3],
+    line: [u8; 3],
+) {
+    let width = width as usize;
+    let stride = width * 4;
+    let Some(height) = buffer.len().checked_div(stride) else {
+        return;
+    };
+    let bgra = |[r, g, b]: [u8; 3]| [b, g, r, 255];
+    let (gap, line) = (bgra(gap), bgra(line));
+    for item in items {
+        if item.depth == 0 && !item.leaf {
+            continue;
+        }
+        let columns = span(item.rect.x, item.rect.w, width);
+        let (top, bottom) = span(item.rect.y, item.rect.h, height);
+        if columns.1 - columns.0 < 3 || bottom - top < 3 {
+            continue;
+        }
+        let color = if item.leaf { gap } else { line };
+        for y in top..bottom {
+            let row = row_pixels(buffer, stride, y, columns);
+            if y + 1 == bottom || (!item.leaf && y == top) {
+                row.fill(color);
+                continue;
+            }
+            if let Some(last) = row.last_mut() {
+                *last = color;
+            }
+            if !item.leaf
+                && let Some(first) = row.first_mut()
+            {
+                *first = color;
+            }
+        }
+    }
+}
+
 /// Paints an overlay that dims everything but a selection, to be drawn over the output of
 /// [`render_shaded`] of the same items and size.
 ///

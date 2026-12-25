@@ -309,6 +309,7 @@ fn prepares_a_new_tree() {
             expanded: Default::default(),
             selected: None,
             zoom: tree.root(),
+            open_blocks: Arc::default(),
             sort: Sort::default(),
         }),
         filter: Filter::default(),

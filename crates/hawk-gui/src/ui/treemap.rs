@@ -5,15 +5,22 @@
 //! picture is computed, the old one stays on screen, stretched to the canvas.
 //!
 //! `windows-reactor` 0.101.0 reports no mouse wheel events, so zooming uses double clicks
-//! and the two buttons above the map.
+//! and the buttons above the map.
+//!
+//! There are two views. The full view shows every file and zooms with a double click. The
+//! block view starts with the folders of the first level; a click splits a folder in its
+//! place, and a click on its title bar merges it again. See `super::blocks` for its names.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use hawk_model::{NodeId, NodeKind, Tree};
-use hawk_treemap::{AgeBand, ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
+use hawk_treemap::{
+    AgeBand, BlockClick, ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step,
+};
 use windows_canvas::{
     Bitmap, Canvas, ColorF, DrawContext, GpuDevice, Invalidator, Rect, Result, Vector2,
 };
@@ -24,7 +31,9 @@ use windows_reactor::{
 };
 use windows_text::{TextFormat, TextLayout};
 
+use super::blocks::{self, Captions};
 use crate::app::i18n::{self, Lang, Text, fill, t};
+use crate::app::rows::is_ancestor;
 use crate::app::view::extension_name;
 use crate::app::worker::filetime;
 
@@ -41,6 +50,14 @@ pub(crate) enum TreemapEvent {
     ClearHighlight,
     /// A right click; comes before the context menu opens.
     Menu(NodeId),
+    /// Split this folder in the block view. Valid only for the tree with this revision: under
+    /// another one the id would change the wrong folder.
+    Split(NodeId, u64),
+    /// Merge this folder again; with the revision of the tree.
+    Merge(NodeId, u64),
+    MergeAll,
+    /// Switch to the block view, or to the full view.
+    ShowBlocks(bool),
 }
 
 #[derive(Clone)]
@@ -59,6 +76,8 @@ pub(crate) struct TreemapInput {
     pub(crate) dark: bool,
     /// The colours of files show their age instead of their extension.
     pub(crate) by_age: bool,
+    /// The split folders of the block view; `None` for the full view.
+    pub(crate) blocks: Option<Arc<BTreeSet<NodeId>>>,
     pub(crate) on_event: Callback<TreemapEvent>,
 }
 
@@ -74,12 +93,13 @@ impl PartialEq for TreemapInput {
             && self.unexplained == other.unexplained
             && self.dark == other.dark
             && self.by_age == other.by_age
+            && self.blocks == other.blocks
             && self.on_event == other.on_event
     }
 }
 
 /// Identifies a picture: the data by its revision, everything else by the options.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct PictureKey {
     revision: u64,
     options: MapOptions,
@@ -93,6 +113,12 @@ impl PictureKey {
         let (a, b) = (&self.options, &other.options);
         (a.zoom, a.width, a.height, a.dark, is_age(a))
             == (b.zoom, b.width, b.height, b.dark, is_age(b))
+            // Another tree has other ids for the same split folders.
+            && if self.revision == other.revision {
+                a.blocks == b.blocks
+            } else {
+                a.blocks.is_some() == b.blocks.is_some()
+            }
     }
 }
 
@@ -103,9 +129,27 @@ fn is_age(options: &MapOptions) -> bool {
 /// A finished picture with the tree it shows, whose node ids it uses.
 pub(crate) struct Picture {
     key: PictureKey,
-    tree: Arc<Tree>,
-    map: Treemap,
+    pub(super) tree: Arc<Tree>,
+    pub(super) map: Treemap,
     pixels: Vec<u8>,
+}
+
+impl Picture {
+    /// Whether this folder was split since the `old` picture of the same view, but has no room
+    /// for its contents.
+    fn opened_in_vain(&self, old: &Picture, node: NodeId) -> bool {
+        let (new, old) = (&self.key, &old.key);
+        let (Some(open), Some(before)) = (&new.options.blocks, &old.options.blocks) else {
+            return false;
+        };
+        let same = |options: &MapOptions| (options.zoom, options.width, options.height);
+        new.revision == old.revision
+            && same(&new.options) == same(&old.options)
+            && open.open.contains(&node)
+            && !before.open.contains(&node)
+            && self.tree.total_allocated(node) > 0
+            && !self.map.is_split(node)
+    }
 }
 
 /// The overlay that dims everything but one extension.
@@ -138,7 +182,7 @@ fn compute(
     highlight: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<(Arc<Picture>, Option<Arc<Veil>>)> {
-    let map = Treemap::build(&tree, key.options, cancelled)?;
+    let map = Treemap::build(&tree, key.options.clone(), cancelled)?;
     let pixels = map.render(&tree, cancelled)?;
     let picture = Arc::new(Picture {
         key,
@@ -228,6 +272,10 @@ struct Shared {
     hover: Option<Hover>,
     /// The node of the last left click; a double click does not report a position.
     clicked: Option<NodeId>,
+    /// When and where the last click changed a block.
+    block_clicked: Option<(Instant, f64, f64)>,
+    /// The names in the block view, until something they depend on changes.
+    captions: Option<Captions>,
 }
 
 impl Shared {
@@ -246,6 +294,8 @@ impl Shared {
             veil_upload: None,
             hover: None,
             clicked: None,
+            block_clicked: None,
+            captions: None,
         }
     }
 
@@ -289,6 +339,42 @@ impl Shared {
     fn node_at(&self, info: &PointerEventInfo) -> Option<NodeId> {
         let cell = self.cell_at(info)?;
         self.current_picture()?.map.node_of(cell)
+    }
+
+    /// What a left click at this position does to the blocks. The second press of a double
+    /// click does nothing, or it would also split what the first one brought up; `None` then.
+    fn press_block(&mut self, info: &PointerEventInfo) -> Option<Option<TreemapEvent>> {
+        /// The usual time and distance of a double click.
+        const AGAIN: Duration = Duration::from_millis(500);
+        const NEAR: f64 = 4.0;
+        let again = self.block_clicked.take().is_some_and(|(time, x, y)| {
+            time.elapsed() < AGAIN && (info.x - x).abs() <= NEAR && (info.y - y).abs() <= NEAR
+        });
+        if again {
+            return None;
+        }
+        let event = self.block_event(info);
+        if event.is_some() {
+            self.block_clicked = Some((Instant::now(), info.x, info.y));
+        }
+        Some(event)
+    }
+
+    fn block_event(&self, info: &PointerEventInfo) -> Option<TreemapEvent> {
+        let cell = self.cell_at(info)?;
+        let picture = self.current_picture()?;
+        match picture.map.block_click(&picture.tree, cell)? {
+            BlockClick::Split(node) => Some(TreemapEvent::Split(node, self.revision)),
+            // Going deeper always works, only not in the same place.
+            BlockClick::TooSmall(node) => Some(TreemapEvent::Open(node)),
+            BlockClick::Merge(node) => {
+                // The thin frame on the other sides is too easy to hit by accident.
+                let (_, y) = Self::stretch(picture, self.surface?);
+                let title = blocks::title(&picture.map, cell)?;
+                (info.y as f32 / y < title.y + title.h)
+                    .then_some(TreemapEvent::Merge(node, self.revision))
+            }
+        }
     }
 
     /// Follows the pointer. Returns the node under it if the cell changed.
@@ -347,6 +433,13 @@ impl Shared {
         }
 
         let ink = Ink::new(frame, self.dark)?;
+        if options.blocks.is_some() {
+            let known = self.captions.take();
+            let captions = known.filter(|names| names.fit(&picture, (sx, sy)));
+            let captions = captions.unwrap_or_else(|| Captions::new(&picture, (sx, sy)));
+            captions.paint(frame, &ink.text, &ink.plate);
+            self.captions = Some(captions);
+        }
         self.paint_tile_names(frame, &picture, (sx, sy), &ink);
         // Another tree has other node ids, and an outline around everything says nothing.
         if let Some(node) = self.selected
@@ -399,6 +492,8 @@ impl Shared {
 struct Ink {
     text: windows_canvas::Brush,
     paper: windows_canvas::Brush,
+    /// Lies under the names of blocks, so that they can be read on any colour.
+    plate: windows_canvas::Brush,
     font: TextFormat,
 }
 
@@ -408,12 +503,13 @@ impl Ink {
         Ok(Self {
             text: frame.create_solid_brush(ColorF::from_rgb8(text, text, text))?,
             paper: frame.create_solid_brush(ColorF::from_rgb8(paper, paper, paper))?,
+            plate: frame.create_solid_brush(ColorF::from_rgba8(paper, paper, paper, 184))?,
             font: TextFormat::new("Segoe UI", 12.0),
         })
     }
 }
 
-fn scaled(r: hawk_treemap::Rect, sx: f32, sy: f32) -> Rect {
+pub(super) fn scaled(r: hawk_treemap::Rect, sx: f32, sy: f32) -> Rect {
     Rect::from_xywh(r.x * sx, r.y * sy, r.w * sx, r.h * sy)
 }
 
@@ -518,6 +614,12 @@ fn describe(lang: Lang, picture: &Picture, cell: usize) -> String {
             };
             lines.push(format!("{}: {modified}", t(lang, Text::ColumnModified)));
         }
+        let hint = map.block_click(tree, cell).map(|click| match click {
+            BlockClick::Split(_) => Text::BlockSplitHint,
+            BlockClick::TooSmall(_) => Text::BlockZoomHint,
+            BlockClick::Merge(_) => Text::BlockMergeHint,
+        });
+        lines.extend(hint.map(|hint| t(lang, hint).to_owned()));
     }
     lines.join("\n")
 }
@@ -662,13 +764,28 @@ impl Component for TreemapView {
                 let Some((picture, veil)) = result else {
                     return;
                 };
+                let mut too_small = None;
                 let hovered = {
                     let mut shared = self.shared.borrow_mut();
+                    if let (Some(old), Some(node)) = (&shared.picture, input.selected)
+                        && picture.key.revision == input.revision
+                        && picture.opened_in_vain(old, node)
+                    {
+                        too_small = Some(node);
+                    }
                     shared.picture = Some(picture);
                     shared.picture_upload = None;
+                    shared.captions = None;
                     shared.set_veil(veil);
                     shared.hover.take().is_some()
                 };
+                // The menu splits without knowing the layout; a click zooms in this case too.
+                if let Some(node) = too_small {
+                    input
+                        .on_event
+                        .call(TreemapEvent::Merge(node, input.revision));
+                    input.on_event.call(TreemapEvent::Open(node));
+                }
                 if hovered {
                     input.on_event.call(TreemapEvent::Hover(None));
                 }
@@ -681,6 +798,8 @@ impl Component for TreemapView {
                 self.invalidator.invalidate();
             }
             TreemapMessage::Event(event) => input.on_event.call(event),
+            // There, each click already does something.
+            TreemapMessage::DoubleClick if input.blocks.is_some() => {}
             TreemapMessage::DoubleClick => {
                 let clicked = self.shared.borrow().clicked;
                 if let Some(node) = clicked {
@@ -726,11 +845,35 @@ impl Component for TreemapView {
             }
             None => Border::new().grid_column(3).into(),
         };
+        let merge_all: View = match &input.blocks {
+            Some(open) => Button::new()
+                .grid_column(4)
+                .content(t(lang, Text::MergeAllBlocks))
+                .is_enabled(
+                    open.iter()
+                        .any(|&id| is_ancestor(&input.tree, input.zoom, id)),
+                )
+                .on_click(context.callback(|()| TreemapMessage::Event(TreemapEvent::MergeAll)))
+                .into(),
+            None => Border::new().grid_column(4).into(),
+        };
+        // Names the view it changes to.
+        let in_blocks = input.blocks.is_some();
+        let other_view = if in_blocks {
+            Text::FullTreemap
+        } else {
+            Text::FolderBlocks
+        };
+        let switch = Button::new().content(t(lang, other_view)).on_click(
+            context.callback(move |()| TreemapMessage::Event(TreemapEvent::ShowBlocks(!in_blocks))),
+        );
         let bar = Grid::new()
             .columns([
                 GridLength::Auto,
                 GridLength::Auto,
                 GridLength::STAR,
+                GridLength::Auto,
+                GridLength::Auto,
                 GridLength::Auto,
             ])
             .column_spacing(8.0)
@@ -744,6 +887,8 @@ impl Component for TreemapView {
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .vertical_alignment(VerticalAlignment::Center),
                 highlight,
+                merge_all,
+                switch.grid_column(5),
             ));
         let legend: View = if input.by_age {
             legend(lang).grid_row(1).into()
@@ -792,7 +937,7 @@ impl TreemapView {
     fn refresh_picture(&mut self, input: &TreemapInput, context: &ComponentContext<Self>) {
         let (surface, shown) = {
             let shared = self.shared.borrow();
-            let shown = shared.picture.as_ref().map(|picture| picture.key);
+            let shown = shared.picture.as_ref().map(|picture| picture.key.clone());
             (shared.surface, shown)
         };
         // Until the first frame the size is unknown.
@@ -815,28 +960,33 @@ impl TreemapView {
                 unexplained: extra(input.unexplained),
                 dark: input.dark,
                 color: self.color(input),
+                blocks: input
+                    .blocks
+                    .as_ref()
+                    .map(|open| blocks::options(open, surface.scale)),
             },
         };
         if let Some((running, task)) = &self.drawing {
             // During a scan new trees may arrive faster than pictures are made. Finishing
             // the running one first keeps the map moving; the newest tree comes next.
-            if *running == key || (shown != Some(key) && running.same_view(&key)) {
+            if *running == key || (shown.as_ref() != Some(&key) && running.same_view(&key)) {
                 return;
             }
             task.cancel();
             self.drawing = None;
         }
-        if shown == Some(key) {
+        if shown.as_ref() == Some(&key) {
             return;
         }
         let tree = Arc::clone(&input.tree);
         let highlight = input.highlight.clone();
+        let running = key.clone();
         let task = context.spawn_background(move |token| {
             TreemapMessage::Drawn(compute(tree, key, highlight.as_deref(), &|| {
                 token.is_cancelled()
             }))
         });
-        self.drawing = Some((key, task));
+        self.drawing = Some((running, task));
     }
 
     fn refresh_veil(&mut self, input: &TreemapInput, context: &ComponentContext<Self>) {
@@ -951,8 +1101,14 @@ fn pointer_area(
     let events = sender.clone();
     let pressed = RoutedCallback::new(move |info: PointerEventInfo| {
         let node = state.borrow().node_at(&info);
+        let mut block = None;
         if info.is_left_button_pressed {
-            state.borrow_mut().clicked = node;
+            let mut shared = state.borrow_mut();
+            shared.clicked = node;
+            let Some(event) = shared.press_block(&info) else {
+                return false;
+            };
+            block = event;
         }
         let event = node.and_then(|node| {
             if info.is_right_button_pressed {
@@ -962,7 +1118,7 @@ fn pointer_area(
                     .then_some(TreemapEvent::Select(node))
             }
         });
-        if let Some(event) = event {
+        for event in event.into_iter().chain(block) {
             _ = events.send(TreemapMessage::Event(event));
         }
         false

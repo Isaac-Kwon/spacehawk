@@ -266,10 +266,15 @@ fn a_view_is_carried_to_another_tree_by_path() {
         ]),
         selected: Some(find(&old, selected)),
         zoom: find(&old, &["big", "deep"]),
+        open_blocks: Arc::new(BTreeSet::from([
+            find(&old, &["big"]),
+            find(&old, &["big", "deep"]),
+        ])),
         sort: Sort::default(),
     };
     let view = carry_over(Some(&old), &new, &snapshot(&["big", "deep", "x.bin"]));
     assert_eq!((view.selected, view.zoom), (Some(big), big));
+    assert_eq!(*view.open_blocks, BTreeSet::from([big]));
     assert_eq!(
         shown(&new, &view.rows),
         ["-root", " -big", "  y.txt", " +small"]
@@ -282,6 +287,7 @@ fn a_view_is_carried_to_another_tree_by_path() {
 
     let view = carry_over(None, &new, &snapshot(&["small"]));
     assert_eq!((view.selected, view.zoom), (None, new.root()));
+    assert!(view.open_blocks.is_empty());
 }
 
 #[test]

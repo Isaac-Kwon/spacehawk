@@ -5,6 +5,7 @@
 //! whole tree; whatever could take long is an effect. Results that belong to an earlier
 //! scan, tree or filter are recognized by their numbers and dropped.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -565,6 +566,15 @@ pub(crate) enum Action {
     Changes(ChangesAction),
     /// Colours the treemap by age instead of extension.
     SetTreemapAge(bool),
+    /// Shows folders as blocks in the treemap, or all files at once.
+    SetTreemapBlocks(bool),
+    /// Splits a folder in the block view, and what hides it inside the zoomed folder.
+    SplitBlock(NodeId),
+    /// Shows a folder as one block again. Folders inside it are forgotten, so that
+    /// splitting it again shows one level.
+    MergeBlock(NodeId),
+    /// Merges all blocks.
+    MergeAllBlocks,
     /// `Ctrl+C`: copies the path of the selected entry.
     CopyPath,
     /// Shows the selected entry in File Explorer.
@@ -935,6 +945,11 @@ pub(crate) struct AppState {
     pub(crate) changes: Changes,
     /// Whether the treemap shows ages instead of extensions.
     pub(crate) treemap_age: bool,
+    /// Whether the treemap shows folders as blocks that are split one by one.
+    pub(crate) treemap_blocks: bool,
+    /// The folders that the block view has split. The zoomed folder counts as split without
+    /// being listed.
+    pub(crate) open_blocks: Arc<BTreeSet<NodeId>>,
     /// The visible tab.
     pub(crate) tab: Tab,
     /// The open dialog.
@@ -972,6 +987,8 @@ impl AppState {
             show_free: settings.show_free,
             show_unexplained: settings.show_unexplained,
             treemap_age: settings.treemap_age,
+            treemap_blocks: settings.treemap_blocks,
+            open_blocks: Arc::default(),
             settings,
             drives: Vec::new(),
             target: None,
@@ -1082,6 +1099,22 @@ impl AppState {
             Action::SetTreemapAge(show) => {
                 self.treemap_age = show;
                 self.save_settings()
+            }
+            Action::SetTreemapBlocks(show) => {
+                self.treemap_blocks = show;
+                self.save_settings()
+            }
+            Action::SplitBlock(id) => {
+                self.split_block(id);
+                Vec::new()
+            }
+            Action::MergeBlock(id) => {
+                self.merge_block(id);
+                Vec::new()
+            }
+            Action::MergeAllBlocks => {
+                self.set_open_blocks(BTreeSet::new());
+                Vec::new()
             }
             Action::CopyPath => match self.selected_path_wide() {
                 Some(path) => vec![Effect::CopyText(path)],
@@ -1400,6 +1433,7 @@ impl AppState {
         self.settings.show_free = self.show_free;
         self.settings.show_unexplained = self.show_unexplained;
         self.settings.treemap_age = self.treemap_age;
+        self.settings.treemap_blocks = self.treemap_blocks;
         vec![Effect::SaveSettings {
             latest: self.settings_requests.next(),
             settings: Box::new(self.settings.clone()),
@@ -1547,6 +1581,7 @@ impl AppState {
         self.hovered = None;
         self.extension_highlight = None;
         self.zoom = NodeId(0);
+        self.open_blocks = Arc::default();
         self.large_files = Arc::default();
         self.extensions = Arc::default();
         self.hints = Arc::default();
@@ -1712,6 +1747,7 @@ impl AppState {
                 expanded: self.rows.expanded.clone(),
                 selected: self.selected,
                 zoom: self.zoom,
+                open_blocks: Arc::clone(&self.open_blocks),
                 sort: self.settings.sort,
             }),
             filter: adopting.filter.clone(),
@@ -1744,6 +1780,7 @@ impl AppState {
         self.rows.replace_with(view.rows);
         self.selected = view.selected;
         self.zoom = view.zoom;
+        self.open_blocks = view.open_blocks;
         self.hovered = None;
         self.large_files = derived.large_files;
         self.extensions = derived.extensions;
@@ -1836,7 +1873,7 @@ impl AppState {
             let Some(parent) = tree.parent(self.zoom) else {
                 break;
             };
-            self.zoom = parent;
+            self.set_zoom(parent);
         }
         if origin == Origin::Tree && self.rows.set_cursor(Some(id)).is_some() {
             return Vec::new();
@@ -1945,12 +1982,66 @@ impl AppState {
         if self.zoom != folder {
             self.zoom = folder;
             self.view_revision += 1;
+            self.show_split_blocks();
         }
+    }
+
+    /// Splits the merged folders between the zoomed folder and every split one below it, so
+    /// that no split folder is hidden.
+    fn show_split_blocks(&mut self) {
+        let Some(tree) = self.tree.clone() else {
+            return;
+        };
+        let mut open = BTreeSet::clone(&self.open_blocks);
+        for &block in self.open_blocks.iter() {
+            if !is_ancestor(&tree, self.zoom, block) {
+                continue;
+            }
+            let mut above = tree.parent(block);
+            // Above a folder that was split before, its own turn does the rest.
+            while let Some(folder) = above.filter(|&folder| folder != self.zoom) {
+                if !open.insert(folder) {
+                    break;
+                }
+                above = tree.parent(folder);
+            }
+        }
+        self.set_open_blocks(open);
     }
 
     fn zoom_out(&mut self) {
         if let Some(parent) = self.tree.as_ref().and_then(|tree| tree.parent(self.zoom)) {
             self.set_zoom(parent);
+        }
+    }
+
+    fn split_block(&mut self, id: NodeId) {
+        let Some(tree) = self.tree.clone().filter(|_| self.exists(id)) else {
+            return;
+        };
+        // The zoomed folder is split anyway.
+        if tree.kind(id) != NodeKind::Dir || id == self.zoom {
+            return;
+        }
+        let mut open = BTreeSet::clone(&self.open_blocks);
+        open.insert(id);
+        self.set_open_blocks(open);
+        self.show_split_blocks();
+    }
+
+    fn merge_block(&mut self, id: NodeId) {
+        let Some(tree) = self.tree.clone() else {
+            return;
+        };
+        let mut open = BTreeSet::clone(&self.open_blocks);
+        open.retain(|&block| block != id && !is_ancestor(&tree, id, block));
+        self.set_open_blocks(open);
+    }
+
+    fn set_open_blocks(&mut self, open: BTreeSet<NodeId>) {
+        if *self.open_blocks != open {
+            self.open_blocks = Arc::new(open);
+            self.view_revision += 1;
         }
     }
 

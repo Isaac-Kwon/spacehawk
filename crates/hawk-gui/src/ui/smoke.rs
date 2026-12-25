@@ -19,8 +19,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use hawk_actions::How;
-use hawk_model::NodeId;
 use hawk_model::diff::DiffKind;
+use hawk_model::{NodeId, NodeKind};
 
 use windows_reactor::WindowSize;
 
@@ -212,6 +212,13 @@ enum Step {
     Highlight,
     ZoomIn,
     ZoomReset,
+    Blocks,
+    BlocksSplit,
+    BlocksMerge,
+    /// The harness clicks a block of the map, then its title bar.
+    ClickBlock,
+    ClickTitle,
+    FullTreemap,
     SortByName,
     SortBySize,
     Dark,
@@ -223,7 +230,7 @@ enum Step {
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 42] = [
+const STEPS: [(Step, Lang, &str); 50] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
@@ -244,6 +251,12 @@ const STEPS: [(Step, Lang, &str); 42] = [
     (Step::Highlight, Lang::En, "highlight"),
     (Step::ZoomIn, Lang::En, "zoom_in"),
     (Step::ZoomReset, Lang::En, "zoom_reset"),
+    (Step::Blocks, Lang::En, "blocks"),
+    (Step::BlocksSplit, Lang::En, "blocks_split"),
+    (Step::BlocksMerge, Lang::En, "blocks_merge"),
+    (Step::ClickBlock, Lang::En, "click_block"),
+    (Step::ClickTitle, Lang::En, "click_title"),
+    (Step::FullTreemap, Lang::En, "full_treemap"),
     (Step::SortByName, Lang::En, "sort_by_name"),
     (Step::SortBySize, Lang::En, "sort_by_size"),
     (Step::Dark, Lang::En, "dark"),
@@ -259,6 +272,8 @@ const STEPS: [(Step, Lang, &str); 42] = [
     (Step::Changes, Lang::Ko, "korean_changes"),
     (Step::Compare, Lang::Ko, "korean_compare"),
     (Step::AgeColors, Lang::Ko, "korean_age_colors"),
+    (Step::BlocksSplit, Lang::Ko, "korean_blocks_split"),
+    (Step::FullTreemap, Lang::Ko, "korean_full_treemap"),
     (Step::Usage, Lang::Ko, "korean_usage"),
     (Step::Highlight, Lang::Ko, "korean_highlight"),
     (Step::ChooseTarget, Lang::Ko, "korean_choose_target"),
@@ -504,6 +519,25 @@ impl Smoke {
                 self.subject.map(Action::ZoomIn).into_iter().collect()
             }
             Step::ZoomReset => vec![Action::ZoomReset],
+            Step::Blocks | Step::ClickBlock => {
+                vec![Action::SetTreemapBlocks(true), Action::MergeAllBlocks]
+            }
+            Step::ClickTitle => {
+                self.before = state.open_blocks.len();
+                Vec::new()
+            }
+            Step::BlocksSplit => {
+                let outer = largest_folder(state, NodeId(0));
+                let inner = outer.and_then(|id| largest_folder(state, id));
+                self.subject = outer;
+                self.before = outer.into_iter().chain(inner).count();
+                let mut actions = vec![Action::SetTreemapBlocks(true), Action::MergeAllBlocks];
+                actions.extend(outer.into_iter().chain(inner).map(Action::SplitBlock));
+                actions
+            }
+            // The subject is still the outer folder of the step before.
+            Step::BlocksMerge => self.subject.map(Action::MergeBlock).into_iter().collect(),
+            Step::FullTreemap => vec![Action::SetTreemapBlocks(false)],
             Step::SortByName => vec![Action::SortBy(SortKey::Name)],
             Step::SortBySize => vec![Action::SortBy(SortKey::Allocated)],
             Step::Dark => vec![Action::SetTheme(Theme::Dark)],
@@ -650,6 +684,15 @@ impl Smoke {
                 (comparison.folder != comparison.diff.root())
                     .then(|| Ok(format!("{} rows", comparison.rows.len())))
             }
+            // Without the harness nobody clicks, which is no failure of the application.
+            Step::ClickBlock => match state.open_blocks.len() {
+                0 => self.no_click(),
+                count => Some(Ok(format!("{count} split"))),
+            },
+            Step::ClickTitle => match state.open_blocks.len() {
+                0 if self.before > 0 => Some(Ok("merged".to_string())),
+                _ => self.no_click(),
+            },
             Step::AgeColors => state.treemap_age.then(|| Ok("by age".to_string())),
             Step::Usage => (state.tab == Tab::Reconciliation)
                 .then(|| Ok(format!("{} parts", state.parts.len()))),
@@ -668,6 +711,20 @@ impl Smoke {
             Step::ZoomIn => (self.subject.is_none() || self.subject == Some(state.zoom))
                 .then(|| Ok(format!("node {}", state.zoom.0))),
             Step::ZoomReset => (state.zoom == NodeId(0)).then(|| Ok("everything".to_string())),
+            Step::Blocks => (state.treemap_blocks && state.open_blocks.is_empty())
+                .then(|| Ok("all merged".to_string())),
+            Step::BlocksSplit => {
+                let Some(outer) = self.subject else {
+                    return Some(Ok("no folder to split".to_string()));
+                };
+                let open = &state.open_blocks;
+                (state.treemap_blocks && open.contains(&outer) && open.len() == self.before)
+                    .then(|| Ok(format!("{} split", open.len())))
+            }
+            // Merging the outer folder merges what is inside it.
+            Step::BlocksMerge => (state.treemap_blocks && state.open_blocks.is_empty())
+                .then(|| Ok("merged again".to_string())),
+            Step::FullTreemap => (!state.treemap_blocks).then(|| Ok("all files".to_string())),
             Step::SortByName => self.sorted(state, SortKey::Name),
             Step::SortBySize => self.sorted(state, SortKey::Allocated),
             Step::Dark => (state.settings.theme == Theme::Dark).then(|| Ok(status_text(state))),
@@ -706,11 +763,26 @@ impl Smoke {
         }
     }
 
+    fn no_click(&self) -> Option<Result<String, String>> {
+        let waited = self.since.is_some_and(|since| since.elapsed() > 2 * HOLD);
+        waited.then(|| Ok("no click arrived".to_string()))
+    }
+
     fn sorted(&self, state: &AppState, key: SortKey) -> Option<Result<String, String>> {
         let rows = &state.rows;
         let done = rows.sort().key == key && !rows.is_loading(NodeId(0));
         done.then(|| Ok(format!("{} rows", rows.len())))
     }
+}
+
+/// The largest folder directly in `parent` that has something to show inside.
+fn largest_folder(state: &AppState, parent: NodeId) -> Option<NodeId> {
+    let tree = state.tree.as_ref()?;
+    let children = tree.children(parent).into_iter();
+    children
+        .filter(|&id| tree.kind(id) == NodeKind::Dir && tree.total_allocated(id) > 0)
+        .filter(|&id| !tree.children(id).is_empty())
+        .max_by_key(|&id| tree.total_allocated(id))
 }
 
 #[cfg(test)]

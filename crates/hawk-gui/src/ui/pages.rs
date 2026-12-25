@@ -124,6 +124,15 @@ fn usage(state: &AppState, context: &ViewContext<Root>) -> View {
     sections.push(heading(t(lang, Text::Treemap)).into());
     sections.push(
         CheckBox::new()
+            .content(t(lang, Text::FolderBlocks))
+            .is_checked(state.treemap_blocks)
+            .on_is_checked_changed(context.callback(|checked: Option<bool>| {
+                Message::Act(Action::SetTreemapBlocks(checked.unwrap_or_default()))
+            }))
+            .into(),
+    );
+    sections.push(
+        CheckBox::new()
             .content(t(lang, Text::ColorByAge))
             .is_checked(state.treemap_age)
             .on_is_checked_changed(context.callback(|checked: Option<bool>| {
@@ -225,8 +234,13 @@ pub(crate) fn tree(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Bo
 }
 
 pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> View {
+    let help = if state.treemap_blocks {
+        Text::TreemapBlocksHelp
+    } else {
+        Text::TreemapHelp
+    };
     let Some(tree) = &state.tree else {
-        return wrapped(t(state.lang, Text::TreemapHelp))
+        return wrapped(t(state.lang, help))
             .margin(Thickness::uniform(12.0))
             .into();
     };
@@ -253,6 +267,7 @@ pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vie
         unexplained: state.treemap_unexplained(),
         dark: ui.dark,
         by_age: state.treemap_age,
+        blocks: state.treemap_blocks.then(|| Arc::clone(&state.open_blocks)),
         on_event: context.callback(Message::Map),
     };
     let sender = context.sender();
@@ -265,7 +280,7 @@ pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vie
         .is_tab_stop(true)
         .focus_on_pointer_release(true)
         .automation_name(name)
-        .automation_help_text(t(state.lang, Text::TreemapHelp))
+        .automation_help_text(t(state.lang, help))
         .on_preview_key_down(keys)
         .content(component::<TreemapView>("map", input))
         .menu(entry_menu(state, true, context))

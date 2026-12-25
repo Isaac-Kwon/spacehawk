@@ -48,6 +48,20 @@ Limits:
 - The folders of the hints (browser caches, dumps, phone backups) come from documentation, not
   from a PC that has them.
 
+## Folder blocks
+
+The treemap starts with the folders of the first level as named blocks. A click splits a block in
+its place, a click on its title bar merges it, and a button shows all files at once as before.
+
+| Part | What was checked | Result |
+|---|---|---|
+| Layout | random trees with random open folders: nesting, no overlap, other blocks stay in place | PASS |
+| Interface | the test mode splits and merges blocks in both languages; on CI injected mouse clicks do so too | PASS (CI run 51786838264): fixture, Program Files, C: |
+
+Limits: `windows-reactor` offers only a key event that comes before the buttons above the map, so
+the keyboard splits blocks through the context menu. The title bars and frames take space, so in
+this view areas are proportional to sizes only among the items of one folder.
+
 ## Known limits
 
 - **The walker overestimates files that Windows compresses transparently** (Compact OS). They

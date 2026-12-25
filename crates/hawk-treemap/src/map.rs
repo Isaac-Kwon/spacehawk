@@ -3,9 +3,10 @@
 use hawk_model::{NodeId, NodeKind, Tree};
 
 use crate::age::AgeBand;
+use crate::blocks::{self, Blocks};
 use crate::color::raw_extension;
-use crate::layout::{Item, LayoutOptions, Rect, TreeSource, layout_until};
-use crate::render::{Fill, render_shaded, render_veil};
+use crate::layout::{Item, LayoutOptions, Rect, TreeSource, layout_inside, layout_until};
+use crate::render::{Fill, render_borders, render_shaded, render_veil};
 use crate::{HitIndex, extension_color, extension_of};
 
 /// What a cell of a [`Treemap`] stands for.
@@ -33,7 +34,7 @@ pub enum ColorBy {
 }
 
 /// Everything that decides how a [`Treemap`] of a given tree looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapOptions {
     /// The folder that fills the map.
     pub zoom: NodeId,
@@ -48,6 +49,8 @@ pub struct MapOptions {
     pub dark: bool,
     /// What the colours of files mean.
     pub color: ColorBy,
+    /// Shows folders as closed blocks; `None` subdivides everything.
+    pub blocks: Option<Blocks>,
 }
 
 /// Presents a [`Tree`] to [`layout`](crate::layout()).
@@ -57,15 +60,17 @@ pub struct ModelSource<'a> {
     zoom: NodeId,
     free: u64,
     unexplained: u64,
+    blocks: Option<&'a Blocks>,
 }
 
 impl<'a> ModelSource<'a> {
-    pub fn new(tree: &'a Tree, options: &MapOptions) -> Self {
+    pub fn new(tree: &'a Tree, options: &'a MapOptions) -> Self {
         Self {
             tree,
             zoom: options.zoom,
             free: options.free,
             unexplained: options.unexplained,
+            blocks: options.blocks.as_ref(),
         }
     }
 
@@ -113,7 +118,12 @@ impl TreeSource for ModelSource<'_> {
     fn is_leaf(&self, id: Tile) -> bool {
         match id {
             Tile::Root => false,
-            Tile::Node(node) => self.tree.kind(node) == NodeKind::File,
+            Tile::Node(node) => {
+                self.tree.kind(node) == NodeKind::File
+                    || self
+                        .blocks
+                        .is_some_and(|blocks| node != self.zoom && !blocks.open.contains(&node))
+            }
             Tile::Own(_) | Tile::Free | Tile::Unexplained => true,
         }
     }
@@ -154,11 +164,26 @@ impl Treemap {
             w: options.width as f32,
             h: options.height as f32,
         };
-        let layout = LayoutOptions {
-            min_side: 1.0,
-            ..LayoutOptions::default()
+        let items = match &options.blocks {
+            None => {
+                let layout = LayoutOptions {
+                    min_side: 1.0,
+                    ..LayoutOptions::default()
+                };
+                layout_until(&source, source.root(), bounds, &layout, cancelled)?
+            }
+            Some(blocks) => {
+                let layout = LayoutOptions {
+                    min_side: blocks.min_side(),
+                    max_depth: u32::MAX,
+                    padding: 0.0,
+                };
+                // The zoomed folder must open in any space, and the caller names it anyway.
+                let whole = if source.root() == Tile::Root { 1 } else { 0 };
+                let inner = |rect, depth| blocks.inner(rect, depth > whole);
+                layout_inside(&source, source.root(), bounds, &layout, &inner, cancelled)?
+            }
         };
-        let items = layout_until(&source, source.root(), bounds, &layout, cancelled)?;
         let mut nodes: Vec<(NodeId, u32)> = (0u32..)
             .zip(&items)
             .filter_map(|(index, item)| match item.id {
@@ -209,6 +234,13 @@ impl Treemap {
         }
     }
 
+    /// The cell of a node, if it has one of its own.
+    pub(crate) fn item_of(&self, node: NodeId) -> Option<&Item<Tile>> {
+        let position = self.nodes.binary_search_by_key(&node, |entry| entry.0);
+        let (_, index) = self.nodes.get(position.ok()?)?;
+        self.items.get(*index as usize)
+    }
+
     /// Where a node is. If it has no cell of its own (merged, empty, or inside a folder too
     /// small to subdivide), this is the cell of its nearest ancestor that has one. `None`
     /// if the node is outside the zoomed folder.
@@ -235,18 +267,27 @@ impl Treemap {
                     ColorBy::Age { now } => AgeBand::of(tree.modified(node), now).color(),
                 })
             }
+            Tile::Node(_) if self.options.blocks.is_some() => {
+                Fill::Cushion(blocks::folder_color(self.options.dark))
+            }
             Tile::Root | Tile::Node(_) | Tile::Own(_) => Fill::Cushion(FOLDER),
             Tile::Free => Fill::Flat(tone(52, 226)),
             Tile::Unexplained => Fill::Striped(tone(70, 208), tone(96, 180)),
         };
-        render_shaded(
+        let mut pixels = render_shaded(
             &self.items,
             self.options.width,
             self.options.height,
             tone(32, 243),
             fill_of,
             cancelled,
-        )
+        )?;
+        if self.options.blocks.is_some() {
+            // Between blocks the background, around open folders a line.
+            let (gap, line) = (tone(32, 243), tone(150, 110));
+            render_borders(&mut pixels, &self.items, self.options.width, gap, line);
+        }
+        Some(pixels)
     }
 
     /// Paints an overlay for [`Treemap::render`] that dims everything except the files with
@@ -388,6 +429,7 @@ mod tests {
             unexplained: 0,
             dark: true,
             color: ColorBy::default(),
+            blocks: None,
         };
         let map = Treemap::build(&tree, options, &|| false).expect("not cancelled");
         let shares = map.shares(&tree, "log", &|| false).expect("not cancelled");

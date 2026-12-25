@@ -5,7 +5,8 @@
 //! [`BlockRequest`] to carry out on another thread and hands the [`Block`] back.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use hawk_model::{NodeId, NodeKind, Tree};
 
@@ -584,6 +585,8 @@ pub(crate) struct ViewSnapshot {
     pub(crate) selected: Option<NodeId>,
     /// The folder the treemap shows.
     pub(crate) zoom: NodeId,
+    /// The folders that the block view of the treemap has split.
+    pub(crate) open_blocks: Arc<BTreeSet<NodeId>>,
     /// The order of the rows.
     pub(crate) sort: Sort,
 }
@@ -597,6 +600,8 @@ pub(crate) struct CarriedView {
     pub(crate) selected: Option<NodeId>,
     /// The folder the treemap shows, or the closest one above it that still exists.
     pub(crate) zoom: NodeId,
+    /// The split folders that still exist.
+    pub(crate) open_blocks: Arc<BTreeSet<NodeId>>,
 }
 
 /// Finds the entries of a view in a new tree by their paths and builds the new rows. Run
@@ -607,11 +612,13 @@ pub(crate) fn carry_over(old: Option<&Tree>, new: &Tree, view: &ViewSnapshot) ->
             rows: TreeRows::build(new, view.sort, HashSet::new()),
             selected: None,
             zoom: new.root(),
+            open_blocks: Arc::default(),
         };
     };
     let wanted = view
         .expanded
         .iter()
+        .chain(view.open_blocks.iter())
         .copied()
         .chain(view.selected)
         .chain([view.zoom]);
@@ -641,12 +648,18 @@ pub(crate) fn carry_over(old: Option<&Tree>, new: &Tree, view: &ViewSnapshot) ->
         expanded.insert(folder);
         above = new.parent(folder);
     }
+    let open_blocks = view.open_blocks.iter();
+    let open_blocks = open_blocks
+        .filter_map(|id| map.get(id).copied())
+        .filter(|&id| new.kind(id) == NodeKind::Dir)
+        .collect();
     let mut rows = TreeRows::build(new, view.sort, expanded);
     rows.set_cursor(selected);
     CarriedView {
         rows,
         selected,
         zoom,
+        open_blocks: Arc::new(open_blocks),
     }
 }
 
