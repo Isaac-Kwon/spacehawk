@@ -6,8 +6,8 @@ for the space a scan cannot explain, and let you clean up.
 
 ## Status
 
-**M0: skeleton and feasibility checks.** It cannot analyze a disk yet. See
-[docs/feasibility.md](docs/feasibility.md) for what is being checked.
+**M0 is complete: skeleton and feasibility checks.** It cannot analyze a disk yet. See
+[docs/feasibility.md](docs/feasibility.md) for what was checked and the results.
 
 ## Safety
 

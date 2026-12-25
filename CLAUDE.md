@@ -4,8 +4,8 @@ Standing instructions for coding sessions on spacehawk, a Windows disk space ana
 Rust. `KICKOFF.md` is the full brief; read it before non-trivial work. If this file and
 KICKOFF.md disagree, KICKOFF.md wins.
 
-Current milestone: **M0** (skeleton and feasibility checks). Do not start the next milestone
-without the owner.
+Milestone status: **M0 is complete** (skeleton and feasibility checks; results in
+`docs/feasibility.md`). M1 has not started. Do not start a milestone without the owner.
 
 ## Working agreements (from the owner)
 
@@ -66,7 +66,8 @@ without the owner.
   the boot sector. The MFT parser is ours.
 - Directory walking: `std::fs::read_dir` and `std::os::windows::fs::MetadataExt`.
 - `fsutil` (in `hawk-platform`) is for tests and feasibility checks only, never for features.
-- Recycle Bin and deletion: WinRT `StorageFile`/`StorageFolder` `DeleteAsync`.
+- Recycle Bin and deletion: WinRT `StorageFile`/`StorageFolder` `DeleteAsync`. It is not
+  enough by itself: see "M0 findings" below.
 - Capacity and allocated size of special files: WinRT properties `System.Capacity`,
   `System.FreeSpace`, `System.FileAllocationSize`.
 - External programs: by absolute path with `std::process::Command`, only where KICKOFF
@@ -144,7 +145,8 @@ ci/run-feasibility.ps1 [-BinDir target\release] [-OutDir feasibility-out] [-Driv
 ```
 
 Feasibility programs print `key: value` lines ending in `RESULT: PASS|FAIL|SKIP` and exit
-with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP).
+with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP). The harness adds the status HAZARD for a
+Recycle Bin probe that found a permanent deletion; it is reported and does not fail the job.
 
 ## Repository map
 
@@ -159,7 +161,7 @@ with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP).
 | `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
 | `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
 | `ci/` | Scripts used by CI, including the feasibility harness | |
-| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report) | |
+| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report), `feasibility-results/` (reports and screenshots of the CI run it cites) | |
 | `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility` | |
 
 ## Facts to remember
@@ -171,3 +173,35 @@ with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP).
   later) and shows a message box offering the download when it is missing.
 - The CI `portable` job builds and tests every crate except `hawk-gui` on Linux, so keep
   Windows-only code behind `cfg(windows)` without leaving unused items on Linux.
+- A CI run takes about 2.5 minutes with a warm cache. A new push cancels the run in progress.
+- GitHub's `windows-2025` runners have an interactive desktop and an elevated account: GUI
+  programs open windows there, and `\\.\C:` can be read. The harness injects mouse input with
+  the WinRT `InputInjector`; setting the cursor position alone raises no pointer events.
+- Cargo warns about unused dependencies in `hawk-actions`, `hawk-scan` and `hawk-gui`. These
+  are the planned crate edges of the skeleton; the warnings go away as the milestones use
+  them.
+
+## M0 findings (details in `docs/feasibility.md`)
+
+- **`DeleteAsync(StorageDeleteOption::Default)` deletes permanently, without any error, for
+  files below `%LOCALAPPDATA%` (including `Temp`) and `%APPDATA%`.** In ordinary folders and
+  on other volumes it recycles, with standard and with administrator rights. Never assume a
+  file was recycled: look for its record with `hawk_platform::recycle_bin`. How M5 handles
+  the application data folders is an open decision of the owner.
+- Tests that expect a file in the Recycle Bin must not create it in the temporary folder.
+- Only `ItemsRepeater` has a virtual data source in `windows-reactor` 0.101.0, and it has no
+  selection, keyboard navigation or list semantics. `ListView`, `ListBox`, `GridView` and
+  `TreeView` take the whole list. Which one M2 uses is an open decision of the owner.
+- The virtual source calls the key function for every index at mount and whenever the length
+  or revision changes, and compares all keys on each render of the owning component.
+  Scrolling by program needs `ScrollView`, not `ScrollViewer`.
+- `windows-canvas`: `create_bitmap` takes premultiplied BGRA; `draw_bitmap` interpolates
+  linearly, so render at canvas size times scale; `device_changed` is also true after a
+  resize; the default error handler panics, so set one.
+- `System.FileAllocationSize` costs 2 to 36 ms per file. `System.Capacity` equals the cluster
+  count times the cluster size, which is up to one cluster less than the sector count times
+  the sector size.
+- `/DEPENDENTLOADFLAG:0x800` and the static C runtime do not stop the Windows App Runtime
+  from loading.
+- `windows` 0.101.0 gates `StorageFolder` behind the feature `Storage_Search` and
+  `StorageFile` behind `Storage_Streams`.
