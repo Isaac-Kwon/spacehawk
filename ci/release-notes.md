@@ -7,6 +7,6 @@ tool; the zip file holds both.
 - The programs are not signed, so Windows SmartScreen may warn before the first start. Compare
   the file with `SHA256SUMS.txt` if in doubt.
 
-New: a basket for collecting items and deleting them together, a list of files not modified
-for a long time, a list of build output by project, and snapshots that show what has changed
-since an earlier scan.
+New: the treemap starts with the top-level folders as blocks with names and sizes. Click a block
+to split it in place, and click its title bar to merge it again. The button "All files" brings
+back the treemap as it was.
