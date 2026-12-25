@@ -51,6 +51,11 @@ pub(crate) fn tabs(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Gr
     let bar = SelectorBar::new()
         .items(captions)
         .on_selected_text_changed(context.callback(Message::Tab));
+    // In a narrow panel the last captions are reached by scrolling.
+    let bar = ScrollViewer::new()
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .content(bar);
     // Keys, so that changing the tab makes a new list instead of reusing the old one.
     let page: View = match state.tab {
         Tab::Extensions => {

@@ -174,7 +174,7 @@ fn finds_every_kind_ignoring_case() {
 
 #[test]
 fn leaves_look_alikes_alone() {
-    let cases: [&[&str]; 21] = [
+    let cases: [&[&str]; 22] = [
         &[r"p\bin\a.exe", r"p\obj\a.obj", r"p\build\a", r"p\target\a"],
         &[r"p\target\debug\a", r"p\pom.xml"],
         &[r"p\Cargo.toml", r"p\target\readme.txt"],
@@ -202,6 +202,7 @@ fn leaves_look_alikes_alone() {
         ],
         // An installed tool, not an environment of a project.
         &[r"Users\me\AppData\Roaming\uv\tools\ruff\pyvenv.cfg"],
+        &[r"Program Files\Python313\Lib\__pycache__\a.pyc"],
         &[r"p\settings.gradle", r"p\build\a"],
         &[r"Users\me\.gradle\caches\a"],
         &[r"p\b\CMakeCache.txt"],

@@ -118,7 +118,7 @@ const PYTHON_BYTECODE: u32 = 1 << 15;
 const INNER_SOURCE: u32 = 1 << 16;
 const INNER_PROJECT: u32 = 1 << 17;
 // Where an entry is.
-/// Among installed programs, which need their `node_modules` and environments.
+/// Among installed programs. What looks like build output there belongs to them.
 const INSTALLED: u32 = 1 << 18;
 /// In an artifact, the Recycle Bin or `.git`, or a link: not looked at.
 const CLOSED: u32 = 1 << 19;
@@ -374,12 +374,15 @@ fn place(tree: &Tree, id: NodeId, is_scan_root: bool) -> u32 {
 ///
 /// In doubt a folder is no artifact: a missed one costs space, a wrong one somebody's work.
 fn artifact_kind(name: &[u8], own: u32, beside: u32, project: u32) -> Option<ArtifactKind> {
+    if own & INSTALLED != 0 {
+        return None;
+    }
     let named = |wanted| is_named(name, wanted);
     let kind = if named("target")
         && (own & RUST_TAG != 0 || (own & RUST_PROFILE != 0 && beside & CARGO != 0))
     {
         ArtifactKind::RustTarget
-    } else if named("node_modules") && own & INSTALLED == 0 {
+    } else if named("node_modules") {
         ArtifactKind::NodeModules
     } else if (named("bin") || named("obj"))
         && beside & DOTNET_PROJECT != 0
@@ -399,7 +402,7 @@ fn artifact_kind(name: &[u8], own: u32, beside: u32, project: u32) -> Option<Art
         || named(".gradle") && beside & (GRADLE_SCRIPT | GRADLE_SETTINGS) != 0
     {
         ArtifactKind::GradleBuild
-    } else if own & VENV_CONFIG != 0 && own & (INNER_PROJECT | NOT_VENV | INSTALLED) == 0 {
+    } else if own & VENV_CONFIG != 0 && own & (INNER_PROJECT | NOT_VENV) == 0 {
         ArtifactKind::PythonVenv
     } else if named("__pycache__") && own & PYTHON_BYTECODE != 0 {
         ArtifactKind::PythonCache

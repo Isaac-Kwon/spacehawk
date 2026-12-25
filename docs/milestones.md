@@ -1,4 +1,4 @@
-# Results of M1 to M6
+# Results of M1 to M9
 
 Measured on GitHub's `windows-2025` runner (elevated, C: with 149.8 GiB and about 1.24 million
 files) in the CI run of commit `37b0415`, unless another source is named. Nothing here was
@@ -18,6 +18,35 @@ GitHub lists these runs under the hashes from before the author names were corre
 | M4 reconciliation | `reconcile C:` (run of `2786d0e`) | 17.1 MiB of 122.8 GiB unexplained |
 | M5 deletion | 8 tests on real NTFS | PASS |
 | M6 | hints, export, Korean and English | unit tests and smoke test PASS |
+
+## M7 to M9
+
+M7 is the cleanup basket and six more hints, M8 the lists of old files and of build output, M9
+the snapshots and their comparison. The treemap can also colour files by age.
+
+| Part | What was checked | Result |
+|---|---|---|
+| Old files | compared with a naive implementation on 600 random trees | equal |
+| Build output | every kind, look-alikes, 300 random trees compared with a direct walk | PASS |
+| Snapshot file | round trips, every truncation and changed bit, 40,000 random inputs; 2.75 million mutated files in a separate one-minute run | no panic, no unbounded memory |
+| Comparison | 400 random edits compared with a naive model | equal |
+| Commands | `old`, `builds`, `snapshot` and `diff` on a real folder, on Linux | sizes as expected |
+| Interface | the test mode opens every new view in both languages, also with a real snapshot | PASS (run of `6033444`): fixture, Program Files, C: |
+
+Times for 2 million synthetic files (2.2 million entries, release build, Linux container, one
+run): old files 0.10 s, build output 0.68 s, snapshot 1.27 s, writing it 0.09 s (34.8 MB),
+reading it 0.60 s, comparing 0.77 s. All of this runs on worker threads.
+
+Limits:
+
+- In a narrow window the last tab is reached by scrolling the row of tabs.
+- A modification date is not a date of last use, and installers often keep old dates.
+- Build output is reported only with evidence. Some is missed on purpose: CMake builds outside of
+  the folder of their project, .NET output below `bin\x64`, environments with other files in them.
+- Files under 1 MiB are summed for each folder in a snapshot. A renamed or moved folder appears
+  as gone and as new. The time of a snapshot is that of saving, not of the scan.
+- The folders of the hints (browser caches, dumps, phone backups) come from documentation, not
+  from a PC that has them.
 
 ## Known limits
 
