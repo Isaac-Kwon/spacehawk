@@ -61,6 +61,11 @@ pub(crate) fn is_refresh(info: &KeyEventInfo) -> bool {
     info.key == F5 && info.modifiers == InputModifiers::NONE
 }
 
+/// `Ctrl+F`
+pub(crate) fn is_find(info: &KeyEventInfo) -> bool {
+    info.key == VirtualKey::F && info.modifiers == InputModifiers::CONTROL
+}
+
 /// The new position in a flat list with `count` rows, of which `page` are visible.
 pub(crate) fn moved(key: Key, current: Option<usize>, count: usize, page: usize) -> Option<usize> {
     let last = count.checked_sub(1)?;

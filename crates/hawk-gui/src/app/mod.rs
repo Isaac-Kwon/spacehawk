@@ -12,6 +12,7 @@ pub(crate) mod columns;
 pub(crate) mod i18n;
 pub(crate) mod input;
 pub(crate) mod rows;
+pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod state;
 #[cfg(test)]

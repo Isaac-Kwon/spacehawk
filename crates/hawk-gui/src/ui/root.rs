@@ -14,10 +14,11 @@ use super::changes::{ChangesMessage, ChangesSource};
 use super::chrome::{self, Command, command_action};
 use super::cleanup::{CleanupMessage, CleanupSource};
 use super::dialogs::{self, DialogKind, chosen_target, language_action, theme_action};
-use super::keys::{ListKey, is_refresh, moved};
+use super::keys::{ListKey, is_find, is_refresh, moved};
 use super::list::ListEvent;
 use super::lists::{Sources, selected_file};
 use super::pages;
+use super::search::{SearchMessage, SearchSource};
 use super::smoke::{self, Smoke, Verdict};
 use super::split::{DragStep, Edge, Split, splitter};
 use super::treemap::TreemapEvent;
@@ -62,6 +63,7 @@ pub(crate) enum Message {
     Hints(ListEvent),
     Basket(BasketMessage),
     Cleanup(CleanupMessage),
+    Search(SearchMessage),
     Changes(ChangesMessage),
     Map(TreemapEvent),
     MapKey(ListKey),
@@ -94,6 +96,7 @@ pub(crate) struct Ui {
     pub(crate) sources: Sources,
     pub(crate) basket: BasketSource,
     pub(crate) cleanup: CleanupSource,
+    pub(crate) search: SearchSource,
     pub(crate) changes: ChangesSource,
     pub(crate) split: Split,
     pub(crate) dark: bool,
@@ -133,7 +136,13 @@ impl Root {
         self.ui.sources.refresh(&self.state);
         self.ui.basket.refresh(&self.state);
         self.ui.cleanup.refresh(&self.state);
+        self.ui.search.refresh(&self.state);
         self.ui.changes.refresh(&self.state);
+    }
+
+    /// Whether this is the test mode.
+    pub(super) fn is_smoke(&self) -> bool {
+        self.smoke.is_some()
     }
 
     fn start(&mut self, effects: Vec<Effect>, context: &ComponentContext<Self>) {
@@ -425,6 +434,7 @@ impl Component for Root {
                 sources: Sources::new(),
                 basket: BasketSource::new(),
                 cleanup: CleanupSource::new(),
+                search: SearchSource::new(),
                 changes: ChangesSource::new(),
                 split,
                 dark: false,
@@ -461,6 +471,7 @@ impl Component for Root {
             Message::Hints(event) => self.hint_event(event, context),
             Message::Basket(message) => self.basket_event(message, context),
             Message::Cleanup(message) => self.cleanup_event(message, context),
+            Message::Search(message) => self.search_event(message, context),
             Message::Changes(message) => self.changes_event(message, context),
             Message::Map(event) => self.map_event(event, context),
             Message::MapKey(key) => self.key(key, context),
@@ -614,9 +625,13 @@ impl Component for Root {
             .content_dialog(dialogs::dialog(state, ui, context));
         let sender = context.sender();
         let highlighted = state.extension_highlight.is_some();
+        let has_dialog = state.dialog.is_some();
         let keys = RoutedCallback::new(move |info: KeyEventInfo| {
             if is_refresh(&info) {
                 return sender.send(Message::Act(Action::RefreshAll));
+            }
+            if is_find(&info) && !has_dialog {
+                return sender.send(Message::Search(SearchMessage::Open));
             }
             highlighted
                 && info.key == VirtualKey::ESCAPE

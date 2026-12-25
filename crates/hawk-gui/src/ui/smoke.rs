@@ -20,18 +20,21 @@ use std::time::{Duration, Instant};
 
 use hawk_actions::How;
 use hawk_model::diff::DiffKind;
+use hawk_model::search::{Found, Kinds};
 use hawk_model::{NodeId, NodeKind};
 
 use windows_reactor::WindowSize;
 
 use super::list::{ListEvent, ROWS_BUILT};
 use super::root::Message;
+use super::search::SearchMessage;
 use crate::app::basket::BasketAction;
 use crate::app::changes::{ChangesAction, ChangesEffect};
 use crate::app::cleanup::{CleanupAction, CleanupView};
 use crate::app::i18n::Lang;
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
+use crate::app::search::SearchAction;
 use crate::app::settings::Theme;
 use crate::app::state::{
     Action, AppState, Dialog, Effect, FilterField, Origin, ScanPhase, SimpleDialog, Tab,
@@ -116,6 +119,11 @@ pub(crate) fn report_window(size: WindowSize) {
     report("window", format!("{:.0} x {:.0}", size.width, size.height));
 }
 
+/// Proves that `Ctrl+F` can put the cursor into the search field.
+pub(crate) fn report_search_focus() {
+    report("search_field", "has the focus");
+}
+
 /// Tells the harness which step is on screen. Without the file it only takes fewer
 /// screenshots, so a failure is no failure of the application.
 fn announce(name: &str) {
@@ -198,6 +206,9 @@ enum Step {
     SelectFile,
     LargeFiles,
     Filter,
+    Search,
+    SearchFolders,
+    SearchNothing,
     Hints,
     OldFiles,
     Builds,
@@ -230,13 +241,16 @@ enum Step {
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 50] = [
+const STEPS: [(Step, Lang, &str); 54] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
     (Step::SelectFile, Lang::En, "select_file"),
     (Step::LargeFiles, Lang::En, "large_files"),
     (Step::Filter, Lang::En, "filter"),
+    (Step::Search, Lang::En, "search"),
+    (Step::SearchFolders, Lang::En, "search_folders"),
+    (Step::SearchNothing, Lang::En, "search_nothing"),
     (Step::Hints, Lang::En, "hints"),
     (Step::OldFiles, Lang::En, "old_files"),
     (Step::Builds, Lang::En, "builds"),
@@ -265,6 +279,7 @@ const STEPS: [(Step, Lang, &str); 50] = [
     (Step::ConfirmRecycle, Lang::En, "confirm_recycle"),
     (Step::ConfirmPermanent, Lang::En, "confirm_permanent"),
     (Step::LargeFiles, Lang::Ko, "korean_large_files"),
+    (Step::Search, Lang::Ko, "korean_search"),
     (Step::Hints, Lang::Ko, "korean_hints"),
     (Step::OldFiles, Lang::Ko, "korean_old_files"),
     (Step::Builds, Lang::Ko, "korean_builds"),
@@ -338,6 +353,7 @@ impl Smoke {
                 | Effect::FindLargeFiles { .. }
                 | Effect::FindHints { .. }
                 | Effect::Cleanup(_)
+                | Effect::Search(_)
                 | Effect::Changes(ChangesEffect::List { .. } | ChangesEffect::Compare { .. })
         ) || (self.may_plan && matches!(effect, Effect::PlanDelete { .. }));
         if !reads_only {
@@ -424,6 +440,8 @@ impl Smoke {
             .collect();
         match step {
             Step::Filter => messages.push(Message::ShowFilter(true)),
+            // What Ctrl+F does.
+            Step::Search => messages.push(Message::Search(SearchMessage::Open)),
             // The title of a group: it shows the explanation and selects no entry.
             Step::Hints => messages.push(Message::Hints(ListEvent::Select(0))),
             _ => {}
@@ -455,6 +473,13 @@ impl Smoke {
                 // Shows the message about a wrong field, and is not used.
                 Action::SetFilter(FilterField::After, "yesterday".to_string()),
             ],
+            Step::Search => {
+                self.subject = state.large_files.first().copied();
+                vec![search_for(&self.searched(state)), search_kinds(Kinds::All)]
+            }
+            Step::SearchFolders => vec![search_for("*"), search_kinds(Kinds::Folders)],
+            // No Windows name contains these characters.
+            Step::SearchNothing => vec![search_for("<|>"), search_kinds(Kinds::All)],
             Step::Hints => vec![Action::ShowTab(Tab::Hints)],
             Step::OldFiles => vec![
                 Action::ShowTab(Tab::Hints),
@@ -574,6 +599,7 @@ impl Smoke {
                     Action::SetShowUnexplained(false),
                 ]
             }
+            Step::SearchNothing => vec![search_for("")],
             Step::Builds => vec![Action::Cleanup(CleanupAction::Show(CleanupView::Hints))],
             Step::BasketConfirm => vec![Action::CloseDialog, Action::Basket(BasketAction::Clear)],
             Step::CompareFolder => vec![Action::Changes(ChangesAction::CloseComparison)],
@@ -637,6 +663,38 @@ impl Smoke {
                     && state.filter_errors == [FilterField::After]
                     && files.all(|&id| state.filter.matches(tree, id));
                 applied.then(|| Ok(format!("{} files", state.large_files.len())))
+            }
+            Step::Search => {
+                let (tree, word) = (tree?, self.searched(state));
+                let found = searched_for(state, &word)?;
+                let word = word.trim_matches('"').to_lowercase();
+                let all_match = found
+                    .entries
+                    .iter()
+                    .all(|&id| tree.name_lossy(id).to_lowercase().contains(&word));
+                let has_subject = self.subject.is_none_or(|id| found.entries.contains(&id));
+                Some(if all_match && has_subject {
+                    Ok(format!("{word}: {}", state.search_summary()))
+                } else {
+                    Err(format!("wrong matches for {word}"))
+                })
+            }
+            Step::SearchFolders => {
+                let (tree, found) = (tree?, searched_for(state, "*")?);
+                let folders = tree.dir_count(tree.root());
+                Some(if (found.files, found.folders) == (0, folders) {
+                    Ok(state.search_summary())
+                } else {
+                    Err(format!("{} of {folders} folders", found.folders))
+                })
+            }
+            Step::SearchNothing => {
+                let found = searched_for(state, "<|>")?;
+                Some(if found.count() == 0 {
+                    Ok(state.search_empty_text().to_string())
+                } else {
+                    Err(state.search_summary())
+                })
             }
             Step::Hints => {
                 (state.tab == Tab::Hints).then(|| Ok(format!("{} groups", state.hints.len())))
@@ -763,6 +821,20 @@ impl Smoke {
         }
     }
 
+    /// What the search step types: the extension of the largest file, or its whole name.
+    fn searched(&self, state: &AppState) -> String {
+        let name = self
+            .subject
+            .zip(state.tree.as_ref())
+            .map(|(id, tree)| tree.name_lossy(id))
+            .unwrap_or_default();
+        match name.rfind('.').and_then(|dot| name.get(dot..)) {
+            Some(extension) if extension.len() > 1 => format!("\"{extension}\""),
+            _ if name.is_empty() => "x".to_string(),
+            _ => format!("\"{name}\""),
+        }
+    }
+
     fn no_click(&self) -> Option<Result<String, String>> {
         let waited = self.since.is_some_and(|since| since.elapsed() > 2 * HOLD);
         waited.then(|| Ok("no click arrived".to_string()))
@@ -773,6 +845,21 @@ impl Smoke {
         let done = rows.sort().key == key && !rows.is_loading(NodeId(0));
         done.then(|| Ok(format!("{} rows", rows.len())))
     }
+}
+
+fn search_for(text: &str) -> Action {
+    Action::Search(SearchAction::SetText(text.to_string()))
+}
+
+fn search_kinds(kinds: Kinds) -> Action {
+    Action::Search(SearchAction::SetKinds(kinds))
+}
+
+/// The matches on screen, once they are those of this text.
+fn searched_for<'a>(state: &'a AppState, text: &str) -> Option<&'a Found> {
+    let search = &state.search;
+    let is_shown = state.tab == Tab::Search && search.text == text && !search.searching;
+    search.found.as_deref().filter(|_| is_shown)
 }
 
 /// The largest folder directly in `parent` that has something to show inside.
