@@ -62,6 +62,33 @@ Limits: `windows-reactor` offers only a key event that comes before the buttons 
 the keyboard splits blocks through the context menu. The title bars and frames take space, so in
 this view areas are proportional to sizes only among the items of one folder.
 
+## Search, kinds, empty folders, local time, details
+
+Added in 0.1.2.
+
+| Part | What was checked | Result |
+|---|---|---|
+| Search | wildcards and totals compared with a naive implementation on random trees; 2.2 million synthetic entries (release build, Linux container) in 0.8 to 1.3 s | PASS |
+| Kinds of files | each extension belongs to one kind; the sum over kinds equals the sum over extensions | PASS |
+| Empty folders | compared with a naive implementation on random trees; one test for each rule; incomplete folders of both scanners | PASS |
+| Local time | made-up zones with and without daylight saving time; on CI the real API of Windows, set to Korean time | PASS |
+| Details | compared with a naive implementation on random trees | PASS |
+| Interface | the test mode opens every new view in both languages | PASS (CI run 51830045970): fixture, Program Files, C: |
+
+Limits:
+
+- A search word with a wildcard must match the whole name, so `*.*` finds only names with a dot.
+  The list shows the 1000 largest matches; count and total cover all of them.
+- Files are sorted into kinds by extension only. `.ts` counts as source code; `.bin`, `.dat` and
+  `.raw` as other.
+- Empty folders are listed only after a complete scan, and not below places of Windows or programs
+  or in folders that were read incompletely. A damaged MFT record hides the list for the whole
+  drive. Alternate data streams of a folder go unnoticed. Empty folders of programs installed
+  elsewhere are listed.
+- A change of the time zone needs a restart. Before 1980 and after 2040 the offset is constant.
+- If a deletion is requested and the details are opened before its confirmation appears, the
+  deletion is dropped and must be requested again.
+
 ## Known limits
 
 - **The walker overestimates files that Windows compresses transparently** (Compact OS). They
