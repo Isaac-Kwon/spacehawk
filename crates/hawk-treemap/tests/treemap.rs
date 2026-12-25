@@ -4,7 +4,9 @@
 
 use hawk_model::synth::{Rng, generate};
 use hawk_model::{NewNode, NodeFlags, NodeId, NodeKind, Tree};
-use hawk_treemap::{Item, MapOptions, Rect, Tile, Treemap, hit_test, zoom_step};
+use hawk_treemap::{
+    AgeBand, ColorBy, Item, MapOptions, Rect, Tile, Treemap, extension_color, hit_test, zoom_step,
+};
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
@@ -26,6 +28,17 @@ fn build(tree: &Tree, options: MapOptions) -> Treemap {
 }
 
 fn add(tree: &mut Tree, parent: NodeId, name: &str, kind: NodeKind, allocated: u64) -> NodeId {
+    add_modified(tree, parent, name, kind, allocated, 0)
+}
+
+fn add_modified(
+    tree: &mut Tree,
+    parent: NodeId,
+    name: &str,
+    kind: NodeKind,
+    allocated: u64,
+    modified: u64,
+) -> NodeId {
     let name: Vec<u16> = name.encode_utf16().collect();
     let node = NewNode {
         name: &name,
@@ -33,7 +46,7 @@ fn add(tree: &mut Tree, parent: NodeId, name: &str, kind: NodeKind, allocated: u
         flags: NodeFlags::default(),
         logical: allocated,
         allocated,
-        modified: 0,
+        modified,
         created: 0,
         attributes: 0,
     };
@@ -287,6 +300,120 @@ fn pictures_are_opaque_and_shaded() {
     // the light theme's background shows.
     let bare = pixels.iter().filter(|p| **p == [243, 243, 243, 255]);
     assert!(bare.count() < pixels.len() / 100);
+}
+
+#[test]
+fn files_are_coloured_by_extension_or_by_age() {
+    const DAY: u64 = 864_000_000_000;
+    const SIZE: u64 = 1 << 30;
+    let now = 2000 * DAY;
+    let mut tree = new_tree();
+    let root = tree.root();
+    let mut files = Vec::new();
+    for (days, band) in [
+        (0, AgeBand::Month),
+        (100, AgeBand::HalfYear),
+        (200, AgeBand::Year),
+        (400, AgeBand::TwoYears),
+        (800, AgeBand::Older),
+    ] {
+        let time = now - days * DAY;
+        let file = add_modified(&mut tree, root, "a.zip", NodeKind::File, SIZE, time);
+        files.push((file, band));
+    }
+    let unknown = add(&mut tree, root, "b.zip", NodeKind::File, SIZE);
+    files.push((unknown, AgeBand::Unknown));
+    // A folder with space of its own.
+    let folder = add_modified(&mut tree, root, "folder", NodeKind::Dir, SIZE, now);
+    add_modified(&mut tree, folder, "large.zip", NodeKind::File, SIZE, now);
+
+    let by_extension = MapOptions {
+        free: SIZE,
+        unexplained: SIZE,
+        ..options(root)
+    };
+    let by_age = MapOptions {
+        color: ColorBy::Age { now },
+        ..by_extension
+    };
+    let (extension_map, age_map) = (build(&tree, by_extension), build(&tree, by_age));
+    assert_eq!(extension_map.items(), age_map.items());
+    let render = |map: &Treemap| map.render(&tree, &|| false).expect("not cancelled");
+    let (extension_picture, age_picture) = (render(&extension_map), render(&age_map));
+    let pixels_of = |picture: &[u8], rect: Rect| {
+        // Without the edges, which cells share with their neighbours.
+        let columns = rect.x as usize + 2..(rect.x + rect.w) as usize - 1;
+        let rows = rect.y as usize + 2..(rect.y + rect.h) as usize - 1;
+        rows.flat_map(|y| columns.clone().map(move |x| (y * WIDTH as usize + x) * 4))
+            .map(|at| [picture[at + 2], picture[at + 1], picture[at]])
+            .collect::<Vec<_>>()
+    };
+    // Shading multiplies all three parts of a colour by the same factor.
+    let shows = |picture: &[u8], rect: Rect, color: [u8; 3]| {
+        let pixels = pixels_of(picture, rect);
+        assert!(!pixels.is_empty());
+        for pixel in pixels {
+            let brightest = (0..3).max_by_key(|&part| color[part]).expect("a part");
+            let light = f64::from(pixel[brightest]) / f64::from(color[brightest]);
+            for (seen, full) in pixel.into_iter().zip(color) {
+                let expected = f64::from(full) * light;
+                assert!(
+                    (f64::from(seen) - expected).abs() < 2.0,
+                    "{pixel:?} {color:?}"
+                );
+            }
+        }
+    };
+    for (file, band) in files {
+        let rect = age_map.locate(&tree, file).expect("a cell");
+        shows(&extension_picture, rect, extension_color("zip"));
+        shows(&age_picture, rect, band.color());
+    }
+    let mut unchanged = 0;
+    for item in age_map.items().iter().filter(|item| item.leaf) {
+        let is_file = matches!(item.id, Tile::Node(node) if tree.kind(node) == NodeKind::File);
+        if (item.merged > 0 || !is_file) && item.rect.w > 4.0 && item.rect.h > 4.0 {
+            let pixels = pixels_of(&age_picture, item.rect);
+            assert_eq!(pixels, pixels_of(&extension_picture, item.rect), "{item:?}");
+            unchanged += 1;
+        }
+    }
+    // Free, unexplained and own space.
+    assert!(unchanged >= 3);
+    let highlight = |map: &Treemap| map.highlight(&tree, "zip", &|| false);
+    assert!(highlight(&age_map).is_some());
+    assert_eq!(highlight(&age_map), highlight(&extension_map));
+}
+
+#[test]
+fn merged_cells_and_undivided_folders_stay_grey_by_age() {
+    let now = 1 << 60;
+    let mut tree = new_tree();
+    let root = tree.root();
+    // Each file has a fifth of a pixel, all together half of the map.
+    for _ in 0..4000 {
+        add_modified(&mut tree, root, "a.zip", NodeKind::File, 1000, now);
+    }
+    // Deeper than the layout goes.
+    let mut folder = root;
+    for _ in 0..70 {
+        folder = add_modified(&mut tree, folder, "folder", NodeKind::Dir, 0, now);
+    }
+    add_modified(&mut tree, folder, "b.zip", NodeKind::File, 4_000_000, now);
+    let by_age = MapOptions {
+        width: 40,
+        height: 40,
+        color: ColorBy::Age { now },
+        ..options(root)
+    };
+    let map = build(&tree, by_age);
+    let leaves: Vec<_> = map.items().iter().filter(|item| item.leaf).collect();
+    assert_eq!(leaves.len(), 2);
+    assert!(leaves.iter().any(|item| item.merged == 4000));
+    let picture = map.render(&tree, &|| false).expect("not cancelled");
+    for pixel in picture.as_chunks::<4>().0 {
+        assert!(pixel[0] == pixel[1] && pixel[1] == pixel[2], "{pixel:?}");
+    }
 }
 
 #[test]

@@ -17,6 +17,8 @@ mod index;
 mod layout;
 mod map;
 mod render;
+#[cfg(test)]
+mod vision;
 
 pub use age::AgeBand;
 pub use color::{extension_color, extension_of};

@@ -2,6 +2,7 @@
 
 use hawk_model::{NodeId, NodeKind, Tree};
 
+use crate::age::AgeBand;
 use crate::color::raw_extension;
 use crate::layout::{Item, LayoutOptions, Rect, TreeSource, layout_until};
 use crate::render::{Fill, render_shaded, render_veil};
@@ -120,7 +121,7 @@ impl TreeSource for ModelSource<'_> {
 
 /// Colour of folders that are too small to subdivide, of merged small items and of the
 /// space folders use themselves.
-const FOLDER: [u8; 3] = [120, 120, 120];
+pub(crate) const FOLDER: [u8; 3] = [120, 120, 120];
 /// Nodes handled between two looks at the cancel flag.
 const CANCEL_STEP: u32 = 4096;
 
@@ -229,7 +230,10 @@ impl Treemap {
         let fill_of = |item: &Item<Tile>| match item.id {
             _ if item.merged > 0 => Fill::Cushion(FOLDER),
             Tile::Node(node) if tree.kind(node) == NodeKind::File => {
-                Fill::Cushion(extension_color(raw_extension(&tree.name_lossy(node))))
+                Fill::Cushion(match self.options.color {
+                    ColorBy::Extension => extension_color(raw_extension(&tree.name_lossy(node))),
+                    ColorBy::Age { now } => AgeBand::of(tree.modified(node), now).color(),
+                })
             }
             Tile::Root | Tile::Node(_) | Tile::Own(_) => Fill::Cushion(FOLDER),
             Tile::Free => Fill::Flat(tone(52, 226)),
