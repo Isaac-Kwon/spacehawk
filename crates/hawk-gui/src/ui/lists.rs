@@ -69,7 +69,7 @@ impl Cached {
     }
 }
 
-pub(super) fn address<T>(data: &Arc<Vec<T>>) -> usize {
+pub(super) fn address<T>(data: &Arc<T>) -> usize {
     Arc::as_ptr(data).addr()
 }
 

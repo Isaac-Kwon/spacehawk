@@ -15,7 +15,7 @@ use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::state::{Accuracy, Action, AppState, PartSummary, Tab};
 use crate::app::view::{accuracy_text, hint_texts, usage_lines, with_detail};
 
-const HELP_HEIGHT: f64 = 84.0;
+pub(super) const HELP_HEIGHT: f64 = 84.0;
 
 const TABS: [(Tab, Text); 6] = [
     (Tab::Extensions, Text::Extensions),
