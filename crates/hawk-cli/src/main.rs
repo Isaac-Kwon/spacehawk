@@ -5,6 +5,7 @@
 mod args;
 mod bench;
 mod check_sizes;
+mod compare;
 mod feasibility;
 mod report;
 mod scan_cmd;
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
         }
         Ok(Command::Feasibility { check, report }) => feasibility::run(&check, report.as_deref()),
         Ok(Command::Scan(arguments)) => scan_cmd::run(&arguments),
+        Ok(Command::Compare { drive, top, report }) => compare::run(drive, top, report.as_deref()),
         Ok(Command::CheckSizes {
             path,
             sample,

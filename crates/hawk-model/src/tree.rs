@@ -45,6 +45,9 @@ impl NodeFlags {
     pub const ESTIMATED: Self = Self(1 << 6);
     /// The file is assumed to be stored inside its file record.
     pub const RESIDENT_GUESS: Self = Self(1 << 7);
+    /// A further name of a file whose size is counted at another of its names; this
+    /// node's own sizes are 0.
+    pub const HARD_LINK: Self = Self(1 << 8);
 
     /// Whether every bit of `other` is set.
     pub fn contains(self, other: Self) -> bool {
@@ -182,6 +185,12 @@ impl Tree {
             names: Vec::new(),
             root_name: encoded,
         }
+    }
+
+    /// Makes room for more nodes and name bytes, to avoid moving them while adding.
+    pub fn reserve(&mut self, nodes: usize, name_bytes: usize) {
+        self.nodes.reserve(nodes);
+        self.names.reserve(name_bytes);
     }
 
     pub fn root(&self) -> NodeId {

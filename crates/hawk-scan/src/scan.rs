@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::estimate::VolumeFacts;
+use crate::mft::NtfsSummary;
 
 /// Largest default number of worker threads.
 const MAX_DEFAULT_THREADS: usize = 16;
@@ -57,6 +58,8 @@ pub struct Progress {
     dirs: AtomicU64,
     bytes_allocated: AtomicU64,
     skipped: AtomicU64,
+    done: AtomicU64,
+    total_hint: AtomicU64,
 }
 
 impl Progress {
@@ -78,6 +81,38 @@ impl Progress {
     /// Folders that could not be listed so far.
     pub fn skipped(&self) -> u64 {
         self.skipped.load(Ordering::Relaxed)
+    }
+
+    /// Records to read in all; 0 if unknown.
+    pub fn total_hint(&self) -> u64 {
+        self.total_hint.load(Ordering::Relaxed)
+    }
+
+    pub fn set_total_hint(&self, total: u64) {
+        self.total_hint.store(total, Ordering::Relaxed);
+    }
+
+    /// Records read so far, out of [`total_hint`](Self::total_hint).
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    pub fn add_done(&self, count: u64) {
+        self.done.fetch_add(count, Ordering::Relaxed);
+    }
+
+    /// Sets the counters back to 0, before another scanner starts over.
+    pub(crate) fn restart(&self) {
+        for counter in [
+            &self.files,
+            &self.dirs,
+            &self.bytes_allocated,
+            &self.skipped,
+            &self.done,
+            &self.total_hint,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn add(&self, files: u64, dirs: u64, bytes_allocated: u64) {
@@ -132,6 +167,10 @@ pub struct ScanResult {
     pub stats: ScanStats,
     /// Whether allocated sizes are estimates.
     pub estimated: bool,
+    /// Facts about the NTFS volume; only the MFT scanner knows them.
+    pub ntfs: Option<NtfsSummary>,
+    /// Why a drive was walked although an MFT scan was wanted.
+    pub fallback: Option<String>,
 }
 
 /// Why a scan produced nothing.

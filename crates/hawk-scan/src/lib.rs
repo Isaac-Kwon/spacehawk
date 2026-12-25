@@ -15,12 +15,14 @@
 
 pub mod bytes;
 pub mod estimate;
+pub mod mft;
 pub mod ntfs;
 pub mod source;
 pub mod walker;
 
 mod scan;
 
+pub use mft::{NtfsSummary, scan_best};
 pub use scan::{
     CancelToken, Progress, ScanError, ScanOptions, ScanResult, ScanStats, Scanner, Skipped,
 };

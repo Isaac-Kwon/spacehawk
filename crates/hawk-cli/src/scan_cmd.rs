@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 use hawk_model::{Filter, NodeFlags, NodeId, NodeKind, Tree, format, names};
 use hawk_platform::path::plain_path;
 use hawk_platform::winrt;
-use hawk_scan::{CancelToken, Progress, ScanOptions, ScanResult, walker};
+use hawk_scan::mft::MftScanner;
+use hawk_scan::{
+    CancelToken, NtfsSummary, Progress, ScanOptions, ScanResult, Scanner, scan_best, walker,
+};
 
-use crate::args::ScanArgs;
+use crate::args::{Method, ScanArgs};
 use crate::report::{Report, Verdict, human_bytes};
 
 /// Skipped folders listed by name.
@@ -20,7 +23,7 @@ const SKIPPED_LISTED: usize = 50;
 /// Runs `hawk scan` and returns the exit code.
 pub fn run(arguments: &ScanArgs) -> ExitCode {
     let mut report = Report::new("scan");
-    let verdict = match scan(&arguments.path, arguments.threads) {
+    let verdict = match scan(&arguments.path, arguments.method, arguments.threads) {
         Ok(result) => {
             describe(&result, arguments, &mut report);
             Verdict::Pass
@@ -33,9 +36,13 @@ pub fn run(arguments: &ScanArgs) -> ExitCode {
     crate::finish(&report, &verdict, arguments.report.as_deref())
 }
 
-/// Scans `path` with the directory walker. While it runs, a progress line goes to stderr
-/// about once a second if stderr is a terminal.
-pub(crate) fn scan(path: &Path, threads: Option<usize>) -> Result<ScanResult, String> {
+/// Scans `path`. While it runs, a progress line goes to stderr about once a second if
+/// stderr is a terminal.
+pub(crate) fn scan(
+    path: &Path,
+    method: Method,
+    threads: Option<usize>,
+) -> Result<ScanResult, String> {
     let root = absolute(path)?;
     let mut options = ScanOptions::default();
     if let Some(threads) = threads {
@@ -45,7 +52,11 @@ pub(crate) fn scan(path: &Path, threads: Option<usize>) -> Result<ScanResult, St
     let progress = Progress::default();
     let show = io::stderr().is_terminal();
     let result = thread::scope(|scope| {
-        let worker = scope.spawn(|| walker::scan_path(&root, &options, &cancel, &progress));
+        let worker = scope.spawn(|| match method {
+            Method::Best => scan_best(&root, &options, &cancel, &progress),
+            Method::Mft => MftScanner::new().scan(&root, &options, &cancel, &progress),
+            Method::Walk => walker::scan_path(&root, &options, &cancel, &progress),
+        });
         let mut printed = Instant::now();
         while !worker.is_finished() {
             thread::sleep(Duration::from_millis(20));
@@ -99,6 +110,10 @@ fn describe(result: &ScanResult, arguments: &ScanArgs, report: &mut Report) {
             result.volume.cluster_size, result.volume.cluster_source
         ),
     );
+    report.add("scanner", scanner_name(result));
+    if let Some(reason) = &result.fallback {
+        report.add("mft_not_used", reason);
+    }
     if result.estimated {
         report.add(
             "notice",
@@ -120,6 +135,10 @@ fn describe(result: &ScanResult, arguments: &ScanArgs, report: &mut Report) {
         // Precision loss only matters far beyond any real file count.
         let rate = stats.files as f64 / seconds;
         report.add("files_per_second", format_args!("{rate:.0}"));
+    }
+
+    if let Some(summary) = &result.ntfs {
+        describe_ntfs(summary, report);
     }
 
     let ids = if arguments.files {
@@ -145,6 +164,31 @@ fn describe(result: &ScanResult, arguments: &ScanArgs, report: &mut Report) {
                 printable(&skipped.reason)
             ),
         );
+    }
+}
+
+pub(crate) fn scanner_name(result: &ScanResult) -> &'static str {
+    if result.ntfs.is_some() {
+        "MFT"
+    } else {
+        "directory walker"
+    }
+}
+
+pub(crate) fn describe_ntfs(summary: &NtfsSummary, report: &mut Report) {
+    report.add_bytes("mft", summary.mft_allocated);
+    report.add_bytes("ntfs_metadata", summary.metadata_allocated);
+    report.add("mft_records", summary.records_total);
+    report.add("mft_records_in_use", summary.records_in_use);
+    report.add("mft_records_bad", summary.bad_records);
+    report.add("orphaned_items", summary.orphans);
+    report.add("hard_links", summary.hard_links_deduplicated);
+    report.add_bytes("volume", summary.total_bytes);
+    match summary.free_clusters {
+        Some(clusters) => {
+            report.add_bytes("free", clusters.saturating_mul(summary.cluster_size));
+        }
+        None => report.add("free_bytes", "unknown"),
     }
 }
 
@@ -196,6 +240,7 @@ fn label(tree: &Tree, id: NodeId, relative: bool) -> String {
         (NodeFlags::REPARSE_OTHER, " [reparse point]"),
         (NodeFlags::ONLINE_ONLY, " [online-only]"),
         (NodeFlags::UNREADABLE, " [unreadable]"),
+        (NodeFlags::HARD_LINK, " [hard link]"),
     ] {
         if flags.contains(flag) {
             label.push_str(marker);

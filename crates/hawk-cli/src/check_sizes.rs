@@ -7,6 +7,7 @@ use hawk_model::{NodeFlags, NodeId, NodeKind, Tree};
 use hawk_platform::path::plain_path;
 use hawk_platform::{fs, winrt};
 
+use crate::args::Method;
 use crate::report::{Report, Verdict};
 use crate::scan_cmd::{self, printable};
 
@@ -74,7 +75,7 @@ impl Totals {
 
 fn check(path: &Path, sample: usize, report: &mut Report) -> Verdict {
     report.add("target", path.display());
-    let result = match scan_cmd::scan(path, None) {
+    let result = match scan_cmd::scan(path, Method::Walk, None) {
         Ok(result) => result,
         Err(reason) => return Verdict::Fail(reason),
     };

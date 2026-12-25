@@ -8,7 +8,8 @@ use hawk_platform::DriveLetter;
 pub const USAGE: &str = "\
 usage:
   hawk help | --help
-  hawk scan <PATH> [--top <N>] [--threads <N>] [--files] [--report <path>]
+  hawk scan <PATH> [--mft | --walk] [--top <N>] [--threads <N>] [--files] [--report <path>]
+  hawk compare <DRIVE> [--top <N>] [--report <path>]
   hawk check-sizes <PATH> [--sample <N>] [--report <path>]
   hawk bench synthetic [--files <N>] [--seed <S>]
   hawk feasibility boot-sector <DRIVE> [--report <path>]
@@ -17,7 +18,10 @@ usage:
   hawk feasibility alloc-size [--dir <dir>] [--report <path>]
 
 DRIVE is written like C:
-scan lists the largest direct children of PATH, or with --files the largest files
+scan lists the largest direct children of PATH, or with --files the largest files. The root
+of an NTFS drive is read through its MFT if that is possible (administrator rights) and
+walked otherwise; --mft and --walk allow only one of the two.
+compare scans a drive in both ways and explains the differences
 exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP
 ";
 
@@ -32,10 +36,21 @@ pub const DEFAULT_SEED: u64 = 1;
 const MAX_THREADS: usize = 256;
 const MAX_BENCH_FILES: u32 = 20_000_000;
 
+/// Which scanner to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Method {
+    /// The MFT if possible, otherwise the directory walker.
+    #[default]
+    Best,
+    Mft,
+    Walk,
+}
+
 /// The arguments of `hawk scan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanArgs {
     pub path: PathBuf,
+    pub method: Method,
     pub top: usize,
     /// `None` means the scanner's default.
     pub threads: Option<usize>,
@@ -57,6 +72,11 @@ pub enum Check {
 pub enum Command {
     Help,
     Scan(ScanArgs),
+    Compare {
+        drive: DriveLetter,
+        top: usize,
+        report: Option<PathBuf>,
+    },
     CheckSizes {
         path: PathBuf,
         sample: usize,
@@ -86,6 +106,7 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [only] if only == "help" || only == "--help" => Ok(Command::Help),
         [group, name, rest @ ..] if group == "feasibility" => feasibility(name, rest),
         [name, rest @ ..] if name == "scan" => scan(rest),
+        [name, rest @ ..] if name == "compare" => compare(rest),
         [name, rest @ ..] if name == "check-sizes" => check_sizes(rest),
         [group, name, rest @ ..] if group == "bench" && name == "synthetic" => bench(rest),
         [] => Err("missing command".to_string()),
@@ -108,10 +129,7 @@ fn feasibility(name: &OsStr, rest: &[OsString]) -> Result<Command, String> {
         } else if wants_dir && argument == "--dir" && options.dir.is_none() {
             options.dir = Some(value(&mut rest, "--dir")?);
         } else if wants_drive && options.drive.is_none() {
-            let drive = argument.to_str().and_then(DriveLetter::parse);
-            options.drive = Some(drive.ok_or_else(|| {
-                format!("not a drive (write it like C:): {}", argument.display())
-            })?);
+            options.drive = Some(drive_letter(argument)?);
         } else {
             return Err(format!("unexpected argument: {}", argument.display()));
         }
@@ -130,13 +148,18 @@ fn feasibility(name: &OsStr, rest: &[OsString]) -> Result<Command, String> {
 
 fn scan(arguments: &[OsString]) -> Result<Command, String> {
     let mut path = None;
+    let mut method = Method::Best;
     let mut top = None;
     let mut threads = None;
     let mut files = false;
     let mut report = None;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
-        if argument == "--top" && top.is_none() {
+        if argument == "--mft" && method == Method::Best {
+            method = Method::Mft;
+        } else if argument == "--walk" && method == Method::Best {
+            method = Method::Walk;
+        } else if argument == "--top" && top.is_none() {
             top = Some(number(&mut rest, "--top", 0, usize::MAX)?);
         } else if argument == "--threads" && threads.is_none() {
             threads = Some(number(&mut rest, "--threads", 1, MAX_THREADS)?);
@@ -150,11 +173,42 @@ fn scan(arguments: &[OsString]) -> Result<Command, String> {
     }
     Ok(Command::Scan(ScanArgs {
         path: path.ok_or("missing <PATH>")?,
+        method,
         top: top.unwrap_or(DEFAULT_TOP),
         threads,
         files,
         report,
     }))
+}
+
+fn compare(arguments: &[OsString]) -> Result<Command, String> {
+    let mut drive = None;
+    let mut top = None;
+    let mut report = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--top" && top.is_none() {
+            top = Some(number(&mut rest, "--top", 0, usize::MAX)?);
+        } else if argument == "--report" && report.is_none() {
+            report = Some(value(&mut rest, "--report")?);
+        } else if drive.is_none() {
+            drive = Some(drive_letter(argument)?);
+        } else {
+            return Err(format!("unexpected argument: {}", argument.display()));
+        }
+    }
+    Ok(Command::Compare {
+        drive: drive.ok_or("missing <DRIVE>")?,
+        top: top.unwrap_or(DEFAULT_TOP),
+        report,
+    })
+}
+
+fn drive_letter(argument: &OsStr) -> Result<DriveLetter, String> {
+    argument
+        .to_str()
+        .and_then(DriveLetter::parse)
+        .ok_or_else(|| format!("not a drive (write it like C:): {}", argument.display()))
 }
 
 fn check_sizes(arguments: &[OsString]) -> Result<Command, String> {
@@ -294,6 +348,7 @@ mod tests {
             parse_line(&["scan", "dir"]),
             Ok(Command::Scan(ScanArgs {
                 path: PathBuf::from("dir"),
+                method: Method::Best,
                 top: DEFAULT_TOP,
                 threads: None,
                 files: false,
@@ -304,6 +359,7 @@ mod tests {
             parse_line(&[
                 "scan",
                 "--files",
+                "--mft",
                 "--top",
                 "5",
                 "c:",
@@ -314,11 +370,20 @@ mod tests {
             ]),
             Ok(Command::Scan(ScanArgs {
                 path: PathBuf::from(r"C:\"),
+                method: Method::Mft,
                 top: 5,
                 threads: Some(4),
                 files: true,
                 report: Some(PathBuf::from("r")),
             }))
+        );
+        assert_eq!(
+            parse_line(&["compare", "c:", "--top", "3"]),
+            Ok(Command::Compare {
+                drive: DriveLetter::parse("C:").expect("valid drive"),
+                top: 3,
+                report: None,
+            })
         );
         assert_eq!(
             parse_line(&["check-sizes", "d", "--sample", "7"]),
@@ -346,7 +411,12 @@ mod tests {
 
     #[test]
     fn rejects_bad_scan_check_sizes_and_bench_input() {
-        let lines: [&[&str]; 14] = [
+        let lines: [&[&str]; 19] = [
+            &["scan", "a", "--mft", "--walk"],
+            &["compare"],
+            &["compare", r"C:\Windows"],
+            &["compare", "C:", "D:"],
+            &["compare", "C:", "--files"],
             &["scan"],
             &["scan", ""],
             &["scan", "a", "b"],
