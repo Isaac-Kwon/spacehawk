@@ -270,3 +270,50 @@ jobs:
             echo "::error::The PE checks failed; see the step 'PE checks (DLL load flags, static imports)'."
             exit 1
           fi
+
+  m1:
+    name: M1 scan checks (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          rustup show
+          rustc -vV
+          cargo -V
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+
+      - name: Build the release CLI
+        run: cargo build --locked --release -p hawk-cli
+
+      - name: Run the M1 scan checks
+        shell: powershell
+        run: ./ci/run-m1.ps1
+
+      - name: Upload M1 results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m1-results
+          path: m1-out
+          if-no-files-found: warn
+
+      - name: Add the M1 summary to the job summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f m1-out/summary.md ]]; then
+            cat m1-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No M1 summary was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
