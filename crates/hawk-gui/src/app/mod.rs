@@ -18,3 +18,4 @@ pub(crate) mod state;
 mod test_support;
 pub(crate) mod view;
 pub(crate) mod worker;
+pub(crate) mod zone;

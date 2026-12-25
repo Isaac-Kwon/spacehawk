@@ -17,7 +17,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hawk_actions::{ConfirmedPlan, How, Outcome, Target};
 use hawk_model::export::{ExportOptions, write_csv, write_json};
-use hawk_model::format::filetime_utc;
 use hawk_model::hints::find_hints;
 use hawk_model::names::wide;
 use hawk_model::{Filter, NodeId, Tree};
@@ -28,7 +27,7 @@ use hawk_platform::{DriveLetter, winrt};
 use hawk_scan::reconcile::{Reconciliation, VolumeUsage, reconcile};
 use hawk_scan::{CancelToken, Progress, ScanOptions, Skipped, scan_best};
 
-use super::i18n::Text;
+use super::i18n::{self, Text};
 use super::input::ScanTarget;
 use super::rows::carry_over;
 use super::settings::{self, Settings};
@@ -769,10 +768,10 @@ pub(crate) fn filetime(time: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// A file name with the date and time, which are in UTC.
+/// A file name with the date and time in the time zone of the computer.
 fn suggest_export(folder: Option<PathBuf>, format: ExportFormat, now: SystemTime) -> String {
-    // `2025-01-31 09:30 UTC` becomes `20250131-0930`.
-    let time: String = filetime_utc(filetime(now))
+    // `2025-01-31 09:30` becomes `20250131-0930`.
+    let time: String = i18n::date(filetime(now))
         .chars()
         .filter_map(|c| match c {
             '0'..='9' => Some(c),
@@ -780,7 +779,6 @@ fn suggest_export(folder: Option<PathBuf>, format: ExportFormat, now: SystemTime
             _ => None,
         })
         .collect();
-    let time = time.trim_matches('-');
     let name = format!("spacehawk-{time}.{}", format.extension());
     folder
         .map_or_else(|| PathBuf::from(&name), |folder| folder.join(&name))

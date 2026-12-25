@@ -19,6 +19,7 @@ pub mod names;
 pub mod snapshot;
 pub mod synth;
 mod tree;
+pub mod zone;
 
 pub use ext::ExtensionStat;
 pub use filter::Filter;

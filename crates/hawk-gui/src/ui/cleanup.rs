@@ -189,7 +189,7 @@ fn empty_text(state: &AppState, searching: bool, none: Text) -> String {
 }
 
 fn source_text(lang: Lang, project: &Project) -> Option<String> {
-    let date = i18n::date(project.source_modified);
+    let date = i18n::full_date(project.source_modified);
     (!date.is_empty()).then(|| fill(lang, Text::SourceModified, &[&date]))
 }
 
