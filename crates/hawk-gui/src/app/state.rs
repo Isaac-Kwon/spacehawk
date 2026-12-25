@@ -971,6 +971,7 @@ impl AppState {
             lang: settings.language.unwrap_or(system_lang),
             show_free: settings.show_free,
             show_unexplained: settings.show_unexplained,
+            treemap_age: settings.treemap_age,
             settings,
             drives: Vec::new(),
             target: None,
@@ -993,7 +994,6 @@ impl AppState {
             basket: Basket::default(),
             cleanup: Cleanup::default(),
             changes: Changes::default(),
-            treemap_age: false,
             tab: Tab::Extensions,
             dialog: None,
             notice: None,
@@ -1081,7 +1081,7 @@ impl AppState {
             Action::Changes(action) => self.changes_action(action),
             Action::SetTreemapAge(show) => {
                 self.treemap_age = show;
-                Vec::new()
+                self.save_settings()
             }
             Action::CopyPath => match self.selected_path_wide() {
                 Some(path) => vec![Effect::CopyText(path)],
@@ -1399,6 +1399,7 @@ impl AppState {
     pub(crate) fn save_settings(&mut self) -> Vec<Effect> {
         self.settings.show_free = self.show_free;
         self.settings.show_unexplained = self.show_unexplained;
+        self.settings.treemap_age = self.treemap_age;
         vec![Effect::SaveSettings {
             latest: self.settings_requests.next(),
             settings: Box::new(self.settings.clone()),

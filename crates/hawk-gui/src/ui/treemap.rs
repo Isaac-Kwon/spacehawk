@@ -10,21 +10,25 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hawk_model::{NodeId, NodeKind, Tree};
-use hawk_treemap::{ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
+use hawk_treemap::{AgeBand, ColorBy, MAX_BITMAP_BYTES, MapOptions, Tile, Treemap, zoom_step};
 use windows_canvas::{
     Bitmap, Canvas, ColorF, DrawContext, GpuDevice, Invalidator, Rect, Result, Vector2,
 };
 use windows_reactor::{
-    Border, Button, Callback, Component, ComponentContext, ComponentTask, Grid, GridLength,
+    Border, Button, Callback, Color, Component, ComponentContext, ComponentTask, Grid, GridLength,
     LocalSender, PointerCallback, PointerEventInfo, RoutedCallback, TextBlock, TextTrimming,
-    VerticalAlignment, View, ViewContext,
+    TextWrapping, Thickness, VerticalAlignment, View, ViewContext,
 };
 use windows_text::{TextFormat, TextLayout};
 
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::view::extension_name;
+
+/// 1970-01-01 in FILETIME ticks of 100 ns since 1601.
+const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 
 /// What the user did in the treemap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +59,8 @@ pub(crate) struct TreemapInput {
     pub(crate) free: Option<u64>,
     pub(crate) unexplained: Option<u64>,
     pub(crate) dark: bool,
+    /// The colours of files show their age instead of their extension.
+    pub(crate) by_age: bool,
     pub(crate) on_event: Callback<TreemapEvent>,
 }
 
@@ -69,6 +75,7 @@ impl PartialEq for TreemapInput {
             && self.free == other.free
             && self.unexplained == other.unexplained
             && self.dark == other.dark
+            && self.by_age == other.by_age
             && self.on_event == other.on_event
     }
 }
@@ -81,12 +88,28 @@ struct PictureKey {
 }
 
 impl PictureKey {
-    /// Whether two pictures show the same folder in the same size and theme, so that one
-    /// can stand in for the other while a scan keeps changing the numbers.
+    /// Whether two pictures show the same folder in the same size and theme with colours
+    /// of the same meaning, so that one can stand in for the other while a scan keeps
+    /// changing the numbers.
     fn same_view(&self, other: &Self) -> bool {
         let (a, b) = (&self.options, &other.options);
-        (a.zoom, a.width, a.height, a.dark) == (b.zoom, b.width, b.height, b.dark)
+        (a.zoom, a.width, a.height, a.dark, is_age(a))
+            == (b.zoom, b.width, b.height, b.dark, is_age(b))
     }
+}
+
+fn is_age(options: &MapOptions) -> bool {
+    matches!(options.color, ColorBy::Age { .. })
+}
+
+/// The current time in FILETIME ticks.
+fn now_ticks() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_nanos() / 100).ok())
+        .and_then(|ticks| ticks.checked_add(UNIX_EPOCH_TICKS))
+        .unwrap_or(0)
 }
 
 /// A finished picture with the tree it shows, whose node ids it uses.
@@ -292,7 +315,7 @@ impl Shared {
                 cell,
                 x: info.x as f32,
                 y: info.y as f32,
-                text: describe(self.lang, &picture.tree, &picture.map, cell),
+                text: describe(self.lang, picture, cell),
             })
         });
         self.hover = hover;
@@ -453,7 +476,8 @@ fn tooltip(frame: &DrawContext<'_>, hover: &Hover, ink: &Ink) {
 }
 
 /// The tooltip of a cell.
-fn describe(lang: Lang, tree: &Tree, map: &Treemap, cell: usize) -> String {
+fn describe(lang: Lang, picture: &Picture, cell: usize) -> String {
+    let (tree, map) = (&*picture.tree, &picture.map);
     let Some(item) = map.items().get(cell) else {
         return String::new();
     };
@@ -499,8 +523,64 @@ fn describe(lang: Lang, tree: &Tree, map: &Treemap, cell: usize) -> String {
                 i18n::count(tree.file_count(node))
             ));
         }
+        if is_age(&picture.key.options) {
+            let modified = match i18n::date(tree.modified(node)) {
+                date if date.is_empty() => t(lang, Text::AgeUnknown).to_owned(),
+                date => date,
+            };
+            lines.push(format!("{}: {modified}", t(lang, Text::ColumnModified)));
+        }
     }
     lines.join("\n")
+}
+
+/// What the colours of the ages mean, each in words next to its colour. Long words wrap
+/// inside their column, so that nothing is cut off in a small window.
+fn legend(lang: Lang) -> Grid {
+    /// Keeps the entries together in a wide window.
+    const WIDEST: f64 = 140.0;
+    let words = |text| {
+        TextBlock::new()
+            .text(t(lang, text))
+            .font_size(12.0)
+            .text_wrapping(TextWrapping::Wrap)
+            .vertical_alignment(VerticalAlignment::Center)
+    };
+    let mut cells: Vec<View> = vec![words(Text::AgeLegend).into()];
+    for (column, band) in (1..).zip(AgeBand::ALL) {
+        let text = match band {
+            AgeBand::Month => Text::AgeMonth,
+            AgeBand::HalfYear => Text::AgeHalfYear,
+            AgeBand::Year => Text::AgeYear,
+            AgeBand::TwoYears => Text::AgeTwoYears,
+            AgeBand::Older => Text::AgeOlder,
+            AgeBand::Unknown => Text::AgeUnknown,
+        };
+        let [r, g, b] = band.color();
+        let swatch = Border::new()
+            .width(12.0)
+            .height(12.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .corner_radius(2.0)
+            .border_thickness(1.0)
+            .border_brush(Color::argb(128, 128, 128, 128))
+            .background(Color::rgb(r, g, b));
+        cells.push(
+            Grid::new()
+                .grid_column(column)
+                .columns([GridLength::Auto, GridLength::STAR])
+                .column_spacing(6.0)
+                .children((swatch, words(text).grid_column(1)))
+                .into(),
+        );
+    }
+    let mut columns = vec![GridLength::Auto];
+    columns.extend(AgeBand::ALL.map(|_| GridLength::STAR.max(WIDEST)));
+    Grid::new()
+        .columns(columns)
+        .column_spacing(10.0)
+        .margin(Thickness::new(4.0, 0.0, 4.0, 4.0))
+        .children(cells)
 }
 
 /// Cuts the middle out of a long path; its start and its end say the most.
@@ -542,6 +622,9 @@ pub(crate) struct TreemapView {
     /// Which overlay is being computed: for which picture and extension.
     veiling: Option<(Arc<Picture>, String, ComponentTask)>,
     failure: Option<String>,
+    /// The time that ages are seen from, with the revision of the tree it was taken for. A
+    /// time that moved on with every render would redraw the picture without end.
+    now: Option<(u64, u64)>,
 }
 
 impl Component for TreemapView {
@@ -560,6 +643,7 @@ impl Component for TreemapView {
             drawing: None,
             veiling: None,
             failure: None,
+            now: None,
         }
     }
 
@@ -673,10 +757,19 @@ impl Component for TreemapView {
                     .vertical_alignment(VerticalAlignment::Center),
                 highlight,
             ));
+        let legend: View = if input.by_age {
+            legend(lang).grid_row(1).into()
+        } else {
+            Border::new().grid_row(1).into()
+        };
         Grid::new()
             .automation_name(t(lang, Text::Treemap))
-            .rows([GridLength::Auto, GridLength::STAR])
-            .children((bar, Border::new().grid_row(1).content(self.map.clone())))
+            .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
+            .children((
+                bar,
+                legend,
+                Border::new().grid_row(2).content(self.map.clone()),
+            ))
             .into()
     }
 }
@@ -692,6 +785,20 @@ impl TreemapView {
     fn refresh(&mut self, input: &TreemapInput, context: &ComponentContext<Self>) {
         self.refresh_picture(input, context);
         self.refresh_veil(input, context);
+    }
+
+    /// What the colours mean. The time stays the same until the tree changes or the mode is
+    /// switched on again.
+    fn color(&mut self, input: &TreemapInput) -> ColorBy {
+        if !input.by_age {
+            self.now = None;
+            return ColorBy::Extension;
+        }
+        let known = self.now.filter(|&(revision, _)| revision == input.revision);
+        let (_, now) = *self
+            .now
+            .insert(known.unwrap_or_else(|| (input.revision, now_ticks())));
+        ColorBy::Age { now }
     }
 
     fn refresh_picture(&mut self, input: &TreemapInput, context: &ComponentContext<Self>) {
@@ -719,7 +826,7 @@ impl TreemapView {
                 free: extra(input.free),
                 unexplained: extra(input.unexplained),
                 dark: input.dark,
-                color: ColorBy::Extension,
+                color: self.color(input),
             },
         };
         if let Some((running, task)) = &self.drawing {

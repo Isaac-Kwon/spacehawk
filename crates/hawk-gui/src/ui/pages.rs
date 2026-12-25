@@ -114,6 +114,15 @@ fn usage(state: &AppState, context: &ViewContext<Root>) -> View {
     };
     sections.push(heading(t(lang, Text::Treemap)).into());
     sections.push(
+        CheckBox::new()
+            .content(t(lang, Text::ColorByAge))
+            .is_checked(state.treemap_age)
+            .on_is_checked_changed(context.callback(|checked: Option<bool>| {
+                Message::Act(Action::SetTreemapAge(checked.unwrap_or_default()))
+            }))
+            .into(),
+    );
+    sections.push(
         toggle(Text::ShowFreeSpace, state.show_free)
             .on_is_checked_changed(context.callback(|checked: Option<bool>| {
                 Message::Act(Action::SetShowFree(checked.unwrap_or_default()))
@@ -214,7 +223,16 @@ pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vie
     };
     let folder = String::from_utf16_lossy(&tree.path_wide(state.zoom));
     let allocated = i18n::size(tree.total_allocated(state.zoom));
-    let name = fill(state.lang, Text::AccessibleTreemap, &[&folder, &allocated]);
+    let colors = if state.treemap_age {
+        Text::ColorsShowAge
+    } else {
+        Text::ColorsShowExtension
+    };
+    let name = format!(
+        "{}. {}",
+        fill(state.lang, Text::AccessibleTreemap, &[&folder, &allocated]),
+        t(state.lang, colors)
+    );
     let input = TreemapInput {
         lang: state.lang,
         tree: Arc::clone(tree),
@@ -225,6 +243,7 @@ pub(crate) fn map(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> Vie
         free: state.treemap_free(),
         unexplained: state.treemap_unexplained(),
         dark: ui.dark,
+        by_age: state.treemap_age,
         on_event: context.callback(Message::Map),
     };
     let sender = context.sender();

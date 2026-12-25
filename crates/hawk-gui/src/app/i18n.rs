@@ -437,6 +437,18 @@ texts! {
     EmptyBasket: "바구니 비우기", "Empty basket";
     // ui-changes
     Snapshots: "스냅샷", "Snapshots";
+    // ui-treemap
+    ColorByAge: "수정 시기별로 색칠", "Color by age";
+    ColorByExtension: "확장자별로 색칠", "Color by extension";
+    ColorsShowAge: "색은 파일을 마지막으로 수정한 시기를 나타냅니다.", "Colors show how long ago files were modified.";
+    ColorsShowExtension: "색은 파일 확장자를 나타냅니다.", "Colors show file extensions.";
+    AgeLegend: "마지막 수정", "Last modified";
+    AgeMonth: "30일 미만", "Under 30 days";
+    AgeHalfYear: "반년 미만", "Under half a year";
+    AgeYear: "1년 미만", "Under 1 year";
+    AgeTwoYears: "2년 미만", "Under 2 years";
+    AgeOlder: "2년 이상", "2 years or more";
+    AgeUnknown: "알 수 없음", "Unknown";
 }
 
 /// The text in the given language.

@@ -27,10 +27,12 @@ pub(crate) enum Command {
     ExportJson,
     Settings,
     ClearHighlight,
+    /// Switches the colours of the treemap between age and extension.
+    TreemapColors,
 }
 
 impl Command {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::ShowInExplorer,
         Self::CopyPath,
         Self::OpenTerminal,
@@ -46,6 +48,7 @@ impl Command {
         Self::ExportJson,
         Self::Settings,
         Self::ClearHighlight,
+        Self::TreemapColors,
     ];
 
     fn facts(self) -> (&'static str, Text) {
@@ -65,6 +68,7 @@ impl Command {
             Self::ExportJson => ("export-json", Text::ExportJson),
             Self::Settings => ("settings", Text::Settings),
             Self::ClearHighlight => ("clear-highlight", Text::ClearHighlight),
+            Self::TreemapColors => ("treemap-colors", Text::ColorByAge),
         }
     }
 
@@ -76,7 +80,11 @@ impl Command {
     }
 
     fn item(self, state: &AppState, enabled: bool) -> MenuItem {
-        let (key, text) = self.facts();
+        let (key, text) = match self.facts() {
+            // Menus have no check marks, so the item names what it changes to.
+            (key, Text::ColorByAge) if state.treemap_age => (key, Text::ColorByExtension),
+            facts => facts,
+        };
         let label = t(state.lang, text);
         if enabled {
             MenuItem::item(key, label)
@@ -101,6 +109,7 @@ pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext
             Command::ZoomIn.item(state, on_entry),
             Command::ZoomOut.item(state, true),
             Command::ZoomReset.item(state, true),
+            Command::TreemapColors.item(state, true),
             Command::RefreshSelected.item(state, quiet),
             MenuItem::separator("line-2"),
             Command::AddToBasket.item(state, on_entry && state.tree.is_some()),
@@ -130,6 +139,7 @@ fn more_menu(state: &AppState, context: &ViewContext<Root>) -> Menu {
             Command::ExportCsv.item(state, export),
             Command::ExportJson.item(state, export),
             MenuItem::separator("line-2"),
+            Command::TreemapColors.item(state, true),
             Command::Settings.item(state, true),
         ],
         context.callback(Message::Menu),
@@ -450,6 +460,7 @@ pub(crate) fn command_action(command: Command, state: &AppState) -> Option<Actio
         Command::ExportJson => Action::RequestExport(ExportFormat::Json),
         Command::Settings => Action::OpenDialog(SimpleDialog::Settings),
         Command::ClearHighlight => Action::HighlightExtension(None),
+        Command::TreemapColors => Action::SetTreemapAge(!state.treemap_age),
         Command::ZoomIn => Action::ZoomIn(state.selected?),
     })
 }

@@ -858,6 +858,19 @@ fn free_and_unexplained_space_belong_to_the_whole_drive() {
 }
 
 #[test]
+fn the_colours_of_the_treemap_are_remembered() {
+    let mut state = new_state();
+    assert!(!state.treemap_age);
+    let effects = state.handle(Action::SetTreemapAge(true));
+    let [Effect::SaveSettings { settings, .. }] = effects.as_slice() else {
+        panic!("saved");
+    };
+    assert!(state.treemap_age && settings.treemap_age);
+    let (next, _) = AppState::new((**settings).clone(), Lang::En);
+    assert!(next.treemap_age);
+}
+
+#[test]
 fn exports_need_a_full_path() {
     let mut state = scanned(sample(r"C:\data"));
     let effects = state.handle(Action::RequestExport(ExportFormat::Csv));

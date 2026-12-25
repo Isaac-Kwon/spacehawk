@@ -197,6 +197,8 @@ pub(crate) struct Settings {
     pub(crate) show_free: bool,
     /// Whether the treemap shows unexplained space.
     pub(crate) show_unexplained: bool,
+    /// Whether the treemap shows ages instead of extensions.
+    pub(crate) treemap_age: bool,
     /// Whether to explain administrator rights before scanning a drive without them.
     pub(crate) admin_notice: bool,
     /// How the window is divided.
@@ -216,6 +218,7 @@ impl Default for Settings {
             theme: Theme::default(),
             show_free: false,
             show_unexplained: false,
+            treemap_age: false,
             admin_notice: true,
             panels: Panels::default(),
             window: None,
@@ -262,6 +265,7 @@ impl Settings {
             }
             "show_free" => self.show_free = flag(self.show_free),
             "show_unexplained" => self.show_unexplained = flag(self.show_unexplained),
+            "treemap_age" => self.treemap_age = flag(self.treemap_age),
             "admin_notice" => self.admin_notice = flag(self.admin_notice),
             "panel.tree_width" => self.panels.tree_width = share(self.panels.tree_width),
             "panel.top_height" => self.panels.top_height = share(self.panels.top_height),
@@ -306,6 +310,7 @@ impl Settings {
             ("theme", self.theme.key().to_string()),
             ("show_free", yes(self.show_free).to_string()),
             ("show_unexplained", yes(self.show_unexplained).to_string()),
+            ("treemap_age", yes(self.treemap_age).to_string()),
             ("admin_notice", yes(self.admin_notice).to_string()),
             ("panel.tree_width", self.panels.tree_width.to_string()),
             ("panel.top_height", self.panels.top_height.to_string()),
@@ -386,6 +391,7 @@ mod tests {
             theme: Theme::Dark,
             show_free: true,
             show_unexplained: true,
+            treemap_age: true,
             admin_notice: false,
             panels: Panels {
                 tree_width: 400,
@@ -433,6 +439,14 @@ mod tests {
         };
         assert_eq!(settings, expected);
         assert_eq!(Settings::parse(""), Settings::default());
+    }
+
+    #[test]
+    fn files_of_older_versions_keep_the_colours_by_extension() {
+        let old = "show_free=yes\nshow_unexplained=no\n";
+        assert!(!Settings::parse(old).treemap_age);
+        assert!(!Settings::parse("treemap_age=perhaps").treemap_age);
+        assert!(Settings::parse("treemap_age=yes").treemap_age);
     }
 
     #[test]
