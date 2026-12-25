@@ -4,10 +4,11 @@ use std::path::{MAIN_SEPARATOR, Path};
 use std::process::ExitCode;
 
 use hawk_model::Tree;
-use hawk_model::hints::find_hints;
+use hawk_model::hints::{HintKind, find_hints};
+use hawk_model::json::Json;
 
 use crate::args::Method;
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
 
@@ -17,7 +18,9 @@ const LISTED: usize = 20;
 /// Runs `hawk hints` and returns the exit code.
 pub fn run(path: &Path, json: bool) -> ExitCode {
     if json {
-        return json_out::finish("hints", Err("--json is not written yet".to_string()));
+        return json_out::run_scan("hints", path, Method::Best, None, |result| {
+            Ok(json_fields(&result.tree))
+        });
     }
     let mut report = Report::new("hints");
     let verdict = match scan_cmd::scan(path, Method::Best, None) {
@@ -36,6 +39,37 @@ pub fn run(path: &Path, json: bool) -> ExitCode {
         }
     };
     crate::finish(&report, &verdict, None)
+}
+
+fn json_fields(tree: &Tree) -> Fields {
+    let groups = find_hints(tree).into_iter().map(|group| {
+        Json::object([
+            ("kind", kind_name(group.kind).into()),
+            ("title", group.kind.to_string().into()),
+            ("explanation", group.kind.explanation().into()),
+            ("allocated", group.allocated.into()),
+            ("entries", json_out::entries(tree, &group.nodes)),
+        ])
+    });
+    json_out::fields([("hints", Json::array(groups))])
+}
+
+/// The name of a kind in JSON. It stays when the displayed text changes.
+fn kind_name(kind: HintKind) -> &'static str {
+    match kind {
+        HintKind::VirtualDisk => "virtual_disk",
+        HintKind::NodeModules => "node_modules",
+        HintKind::RustTarget => "rust_target",
+        HintKind::PackageCache => "package_cache",
+        HintKind::RecycleBin => "recycle_bin",
+        HintKind::InstallerLeftover => "installer_leftover",
+        HintKind::OldWindows => "old_windows",
+        HintKind::MemoryDump => "memory_dump",
+        HintKind::BrowserCache => "browser_cache",
+        HintKind::ShaderCache => "shader_cache",
+        HintKind::PhoneBackup => "phone_backup",
+        HintKind::Hibernation => "hibernation",
+    }
 }
 
 fn describe(tree: &Tree, report: &mut Report) {
@@ -100,5 +134,41 @@ mod tests {
             text.contains(&format!("2.0 KiB  root{MAIN_SEPARATOR}node_modules\n")),
             "{text}"
         );
+    }
+
+    #[test]
+    fn json_has_every_entry_of_a_group() {
+        let mut tree = Tree::new(&names::wide("root"));
+        for number in 0..=LISTED {
+            let mut parent = tree.root();
+            for name in [format!("p{number}"), "node_modules".to_string()] {
+                let node = NewNode {
+                    name: &names::wide(&name),
+                    kind: NodeKind::Dir,
+                    flags: NodeFlags::default(),
+                    logical: 0,
+                    allocated: 4096,
+                    modified: 0,
+                    created: 0,
+                    attributes: 0,
+                };
+                parent = tree.add_child(parent, &node).expect("add");
+            }
+        }
+        let nodes = find_hints(&tree).remove(0).nodes;
+        assert_eq!(nodes.len(), LISTED + 1);
+        let group = Json::object([
+            ("kind", "node_modules".into()),
+            ("title", "node_modules folders".into()),
+            ("explanation", HintKind::NodeModules.explanation().into()),
+            ("allocated", (nodes.len() * 4096).into()),
+            ("entries", json_out::entries(&tree, &nodes)),
+        ]);
+        assert_eq!(
+            Json::Object(json_fields(&tree)),
+            Json::object([("hints", Json::array([group]))])
+        );
+        let empty = Json::Object(json_fields(&Tree::new(&names::wide("root"))));
+        assert_eq!(empty.to_string(), r#"{"hints":[]}"#);
     }
 }
