@@ -339,6 +339,26 @@ texts! {
     AccessibleTreemap: "{0}의 트리맵, 디스크 할당 크기 {1}", "Treemap of {0}, {1} on disk";
     AccessibleSplitter: "패널 크기 조절", "Resize panels";
     Computer: "내 PC", "This PC";
+
+    // Package: hints
+    HintOldWindows: "이전 Windows 설치", "Previous Windows installation";
+    HintOldWindowsHelp: "업그레이드한 뒤 남겨 둔 이전 버전의 Windows입니다. 폴더를 직접 삭제하지 말고 저장소 설정의 임시 파일에서 [이전 Windows 설치]를 제거하세요. 제거하면 이전 버전으로 돌아갈 수 없습니다. 개인 파일이 남아 있지 않은지 먼저 확인하세요. 보통은 시간이 지나면 Windows가 자동으로 제거합니다.",
+        "The previous version of Windows, kept after an upgrade. Do not delete the folder by hand: remove \"Previous Windows installation(s)\" under temporary files in Storage settings. You can then no longer go back to the previous version. Check first that no personal files were left in it. Windows usually removes it by itself after some time.";
+    HintMemoryDump: "오류 덤프 파일", "Crash dumps";
+    HintMemoryDumpHelp: "Windows나 프로그램이 비정상 종료될 때 저장된 메모리 내용입니다. 원인을 찾을 때만 필요하므로 조사 중이 아니라면 지워도 됩니다. Windows의 덤프는 저장소 설정이나 디스크 정리로 정리하세요. 개인 정보가 들어 있을 수 있으니 다른 사람에게 보낼 때 주의하세요.",
+        "Memory saved when Windows or a program crashed. It is only useful for finding the cause and can be removed when nobody is investigating the crash. Use Storage settings or Disk Cleanup for the dumps of Windows. Dumps can contain private data, so be careful about passing them on.";
+    HintBrowserCache: "브라우저 캐시", "Browser caches";
+    HintBrowserCacheHelp: "브라우저가 저장해 둔 웹 페이지와 이미지의 사본입니다. 브라우저 설정의 인터넷 사용 기록 삭제에서 캐시된 이미지와 파일만 선택해 지우세요. 쿠키와 비밀번호는 선택하지 마세요. 브라우저를 사용하면 캐시는 다시 쌓입니다.",
+        "Copies of web pages and images kept by browsers. Clear \"cached images and files\" in the settings of the browser, and leave cookies and passwords unselected. The cache fills up again as you browse.";
+    HintShaderCache: "셰이더 캐시", "Shader caches";
+    HintShaderCacheHelp: "그래픽 드라이버, Windows, Steam이 미리 준비해 둔 셰이더입니다. 지워도 필요할 때 다시 만들거나 내려받지만, 그동안 게임이 느리게 시작되거나 끊길 수 있습니다. 게임을 종료한 뒤 저장소 설정의 [DirectX 셰이더 캐시]나 그래픽 드라이버, Steam의 설정에서 지우세요.",
+        "Shaders prepared by graphics drivers, Windows and Steam. They are built or downloaded again when needed; until then games may start slowly or stutter. Close games first, then use \"DirectX Shader Cache\" in Storage settings or the settings of the graphics driver or Steam.";
+    HintPhoneBackup: "iPhone 및 iPad 백업", "iPhone and iPad backups";
+    HintPhoneBackupHelp: "이 컴퓨터에 저장한 iPhone이나 iPad의 백업입니다. 기기의 유일한 백업일 수 있으니 더 새로운 백업이 있거나 더 이상 필요 없는지 꼭 확인하세요. 직접 삭제하지 말고 iTunes나 Apple 기기 앱에서 필요 없는 백업만 삭제하세요.",
+        "Backups of an iPhone or iPad made on this computer. This may be the only backup of the device: check that you have a newer one or no longer need it. Delete single backups in iTunes or the Apple Devices app, not by hand.";
+    HintHibernation: "최대 절전 모드 파일", "Hibernation file";
+    HintHibernationHelp: "최대 절전 모드와 빠른 시작에서 메모리 내용을 저장하는 파일입니다. 직접 삭제하지 마세요. 최대 절전 모드를 사용하지 않는다면 관리자 권한으로 연 터미널에서 powercfg /h off를 실행하세요. Windows가 파일을 제거하며, 빠른 시작도 함께 꺼집니다. powercfg /h on으로 되돌릴 수 있습니다.",
+        "Holds the contents of memory during hibernation and fast startup. Never delete the file by hand. If you do not use hibernation, run \"powercfg /h off\" in a terminal opened as administrator, and Windows removes the file. This also turns off fast startup. \"powercfg /h on\" turns both back on.";
 }
 
 /// The text in the given language.

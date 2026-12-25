@@ -114,6 +114,148 @@ fn leaves_similar_names_alone() {
 }
 
 #[test]
+fn recognizes_system_browser_shader_and_phone_data() {
+    use HintKind::{BrowserCache, Hibernation, MemoryDump, OldWindows, PhoneBackup, ShaderCache};
+    for (kind, path) in [
+        (OldWindows, r"WINDOWS.OLD\Windows\System32\x"),
+        (MemoryDump, r"Windows\MEMORY.DMP"),
+        (MemoryDump, r"Windows\Minidump\122524-1.dmp"),
+        (MemoryDump, r"Windows\LiveKernelReports\WATCHDOG\x.dmp"),
+        (MemoryDump, r"Users\me\AppData\Local\CrashDumps\a.exe.1.dmp"),
+        (
+            BrowserCache,
+            r"Users\me\AppData\Local\Google\Chrome\User Data\Default\Cache\x",
+        ),
+        (
+            BrowserCache,
+            r"Users\me\AppData\Local\Google\Chrome\User Data\Profile 2\Code Cache\x",
+        ),
+        (
+            BrowserCache,
+            r"Users\me\AppData\Local\Microsoft\Edge\User Data\Default\GPUCache\x",
+        ),
+        (
+            BrowserCache,
+            r"Users\me\AppData\Local\BraveSoftware\Brave-Browser\User Data\Default\Cache\x",
+        ),
+        (
+            BrowserCache,
+            r"Users\me\AppData\Local\Mozilla\Firefox\Profiles\ab.default-release\cache2\x",
+        ),
+        (ShaderCache, r"Users\me\AppData\Local\NVIDIA\DXCache\x"),
+        (ShaderCache, r"Users\me\AppData\Local\NVIDIA\GLCache\x"),
+        (
+            ShaderCache,
+            r"Users\me\AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache\x",
+        ),
+        (ShaderCache, r"Users\me\AppData\Local\AMD\DxCache\x"),
+        (ShaderCache, r"Users\me\AppData\Local\D3DSCache\x"),
+        (
+            ShaderCache,
+            r"Games\SteamLibrary\steamapps\shadercache\730\x",
+        ),
+        (
+            PhoneBackup,
+            r"Users\me\AppData\Roaming\Apple Computer\MobileSync\Backup\0\x",
+        ),
+        (PhoneBackup, r"Users\me\Apple\MobileSync\Backup\0\x"),
+        (Hibernation, r"hiberfil.sys"),
+    ] {
+        assert_eq!(kinds(&[path]), [kind], "{path}");
+    }
+}
+
+#[test]
+fn leaves_look_alikes_and_profile_data_alone() {
+    for path in [
+        r"backup\Windows.old\x",
+        r"Windows.old",
+        r"Windows.older\x",
+        r"backup\hiberfil.sys",
+        r"hiberfil.sys\x",
+        r"pagefile.sys",
+        r"MEMORY.DMP",
+        r"work\Windows\MEMORY.DMP",
+        r"work\Windows\Minidump\x",
+        r"Windows\other.dmp",
+        r"work\CrashDumps\x",
+        r"Users\me\AppData\Local\Google\Chrome\User Data\Default\History",
+        r"Users\me\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+        r"Users\me\AppData\Local\Google\Chrome\User Data\Default\IndexedDB\x",
+        r"Users\me\AppData\Local\Google\Chrome\User Data\Default\Extensions\a\Cache\x",
+        r"Users\me\AppData\Local\Google\Chrome\Cache\x",
+        r"Users\me\AppData\Local\Other\User Data\Default\Cache\x",
+        r"Users\me\AppData\Local\Mozilla\Firefox\Profiles\ab.default\settings\x",
+        r"Users\me\AppData\Roaming\Mozilla\Firefox\Profiles\ab.default\places.sqlite",
+        r"work\cache2\x",
+        r"work\DXCache\x",
+        r"Users\me\AppData\Local\NVIDIA\other\x",
+        r"work\shadercache\x",
+        r"SteamLibrary\steamapps\common\x",
+        r"work\MobileSync\Backup\x",
+        r"Users\me\AppData\Roaming\Apple Computer\MobileSync\x",
+        r"Users\me\Backup\x",
+    ] {
+        assert_eq!(kinds(&[path]), [], "{path}");
+    }
+    let mut tree = Tree::new(&wide("C:\\"));
+    put_with(&mut tree, r"Windows.old\", 0, NodeFlags::LINK);
+    put_with(&mut tree, "hiberfil.sys", 1, NodeFlags::LINK);
+    assert!(find_hints(&tree).is_empty());
+}
+
+#[test]
+fn drives_are_recognized_however_the_root_is_written() {
+    for root in ["D:", r"d:\", r"\\?\D:\"] {
+        let mut tree = Tree::new(&wide(root));
+        put(&mut tree, "hiberfil.sys", 1);
+        assert!(group(&tree, HintKind::Hibernation).is_some(), "{root}");
+    }
+    assert_eq!(find_hints(&Tree::new(&wide(r"C:\Windows.old"))).len(), 1);
+    // A folder or a share is not a drive.
+    for root in [r"C:\copy", r"\\server\c"] {
+        let mut tree = Tree::new(&wide(root));
+        put(&mut tree, "hiberfil.sys", 1);
+        put(&mut tree, r"Windows.old\x", 1);
+        assert!(find_hints(&tree).is_empty(), "{root}");
+    }
+}
+
+#[test]
+fn a_previous_windows_counts_everything_inside_once() {
+    let mut tree = Tree::new(&wide("C:\\"));
+    let old = put(&mut tree, r"Windows.old\", 0);
+    put(&mut tree, r"Windows.old\Windows\Temp\x", 1);
+    put(&mut tree, r"Windows.old\Windows\MEMORY.DMP", 2);
+    put(&mut tree, r"Windows.old\hiberfil.sys", 4);
+    put(
+        &mut tree,
+        r"Windows.old\Users\me\AppData\Local\CrashDumps\x",
+        8,
+    );
+    let disk = put(&mut tree, r"Windows.old\Users\me\ext4.vhdx", 16);
+    let dump = put(&mut tree, r"Windows\MEMORY.DMP", 32);
+    let small = put(&mut tree, r"Windows\Minidump\", 0);
+    put(&mut tree, r"Windows\Minidump\MEMORY.DMP", 7);
+
+    let groups = find_hints(&tree);
+    let found: Vec<_> = groups
+        .iter()
+        .map(|group| (group.kind, group.nodes.as_slice(), group.allocated))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (HintKind::MemoryDump, [dump, small].as_slice(), 39),
+            (HintKind::VirtualDisk, [disk].as_slice(), 16),
+            (HintKind::OldWindows, [old].as_slice(), 15),
+        ]
+    );
+    let sum: u64 = groups.iter().map(|group| group.allocated).sum();
+    assert_eq!(sum, tree.total_allocated(tree.root()));
+}
+
+#[test]
 fn finds_virtual_disks() {
     let mut tree = Tree::new(&wide("C:\\"));
     let ubuntu = r"Users\me\AppData\Local\Packages\Ubuntu_79\LocalState\EXT4.VHDX";
@@ -234,6 +376,10 @@ fn every_kind_is_explained() {
     }
     let disks = HintKind::VirtualDisk.explanation();
     assert!(disks.contains("Do not delete the file") && disks.contains("compact"));
+    let phone = HintKind::PhoneBackup.explanation();
+    assert!(phone.contains("only backup"));
+    let hibernation = HintKind::Hibernation.explanation();
+    assert!(hibernation.contains("powercfg /h off") && hibernation.contains("fast startup"));
 }
 
 #[test]

@@ -22,16 +22,28 @@ pub enum HintKind {
     PackageCache,
     RecycleBin,
     InstallerLeftover,
+    OldWindows,
+    MemoryDump,
+    BrowserCache,
+    ShaderCache,
+    PhoneBackup,
+    Hibernation,
 }
 
 impl HintKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::VirtualDisk,
         Self::NodeModules,
         Self::RustTarget,
         Self::PackageCache,
         Self::RecycleBin,
         Self::InstallerLeftover,
+        Self::OldWindows,
+        Self::MemoryDump,
+        Self::BrowserCache,
+        Self::ShaderCache,
+        Self::PhoneBackup,
+        Self::Hibernation,
     ];
 
     /// What the data is and how to free the space safely, in English.
@@ -71,6 +83,42 @@ impl HintKind {
                  uninstalling programs. Programs in Downloads may also be ones you start from \
                  there."
             }
+            Self::OldWindows => {
+                "The previous version of Windows, kept after an upgrade. Do not delete the folder \
+                 by hand: remove \"Previous Windows installation(s)\" under temporary files in \
+                 Storage settings. You can then no longer go back to the previous version. \
+                 Check first that no personal files were left in it. Windows usually removes it \
+                 by itself some time after the upgrade."
+            }
+            Self::MemoryDump => {
+                "Memory saved when Windows or a program crashed. It is only useful for finding \
+                 the cause and can be removed when nobody is investigating the crash. Use \
+                 Storage settings or Disk Cleanup for the files of Windows. Dumps can contain \
+                 private data, so be careful about passing them on."
+            }
+            Self::BrowserCache => {
+                "Copies of web pages and images kept by browsers. Clear \"cached images and \
+                 files\" in the settings of the browser, and leave cookies and passwords \
+                 unselected. The browser fills the cache again, so the space is only free for a \
+                 while."
+            }
+            Self::ShaderCache => {
+                "Shaders prepared by graphics drivers, Windows and Steam. They are built or \
+                 downloaded again when needed; until then games may start slowly or stutter. \
+                 Close games before removing them. \"DirectX Shader Cache\" in Storage settings \
+                 and the settings of the graphics driver and of Steam can do it."
+            }
+            Self::PhoneBackup => {
+                "Backups of an iPhone or iPad made on this computer. This may be the only backup \
+                 of the device: check that you have a newer one or no longer need it. Delete \
+                 single backups in iTunes or the Apple Devices app, not by hand."
+            }
+            Self::Hibernation => {
+                "Holds the contents of memory during hibernation and fast startup. Never delete \
+                 the file by hand. If you do not use hibernation, run \"powercfg /h off\" in a \
+                 terminal opened as administrator, and Windows removes the file. This also turns \
+                 off fast startup. \"powercfg /h on\" turns both back on."
+            }
         }
     }
 
@@ -89,6 +137,12 @@ impl fmt::Display for HintKind {
             Self::PackageCache => "Package manager caches",
             Self::RecycleBin => "Recycle Bin",
             Self::InstallerLeftover => "Installer leftovers and temporary files",
+            Self::OldWindows => "Previous Windows installation",
+            Self::MemoryDump => "Crash dumps",
+            Self::BrowserCache => "Browser caches",
+            Self::ShaderCache => "Shader caches",
+            Self::PhoneBackup => "iPhone and iPad backups",
+            Self::Hibernation => "Hibernation file",
         })
     }
 }
@@ -105,9 +159,13 @@ pub struct HintGroup {
     pub allocated: u64,
 }
 
-/// Folders recognized by the end of their path. `*` stands for any one name.
-const PLACES: [(HintKind, &[&str]); 34] = {
-    use HintKind::{InstallerLeftover, NodeModules, PackageCache, RecycleBin};
+/// Folders recognized by the end of their path. `*` stands for any one name and `?:` for a
+/// drive.
+const PLACES: [(HintKind, &[&str]); 59] = {
+    use HintKind::{
+        BrowserCache, InstallerLeftover, MemoryDump, NodeModules, OldWindows, PackageCache,
+        PhoneBackup, RecycleBin, ShaderCache,
+    };
     [
         (NodeModules, &["node_modules"]),
         (RecycleBin, &["$recycle.bin"]),
@@ -154,6 +212,160 @@ const PLACES: [(HintKind, &[&str]); 34] = {
         (InstallerLeftover, &["appdata", "local", "package cache"]),
         (InstallerLeftover, &["windows", "temp"]),
         (InstallerLeftover, &["appdata", "local", "temp"]),
+        // Windows itself
+        (OldWindows, &["?:", "windows.old"]),
+        (MemoryDump, &["?:", "windows", "minidump"]),
+        (MemoryDump, &["?:", "windows", "livekernelreports"]),
+        (MemoryDump, &["appdata", "local", "crashdumps"]),
+        // Browsers: only folders that hold nothing but cached data, in every profile
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "google",
+                "chrome",
+                "user data",
+                "*",
+                "cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "google",
+                "chrome",
+                "user data",
+                "*",
+                "code cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "google",
+                "chrome",
+                "user data",
+                "*",
+                "gpucache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "microsoft",
+                "edge",
+                "user data",
+                "*",
+                "cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "microsoft",
+                "edge",
+                "user data",
+                "*",
+                "code cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "microsoft",
+                "edge",
+                "user data",
+                "*",
+                "gpucache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "bravesoftware",
+                "brave-browser",
+                "user data",
+                "*",
+                "cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "bravesoftware",
+                "brave-browser",
+                "user data",
+                "*",
+                "code cache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata",
+                "local",
+                "bravesoftware",
+                "brave-browser",
+                "user data",
+                "*",
+                "gpucache",
+            ],
+        ),
+        (
+            BrowserCache,
+            &[
+                "appdata", "local", "mozilla", "firefox", "profiles", "*", "cache2",
+            ],
+        ),
+        // Graphics drivers, Direct3D, Steam
+        (ShaderCache, &["appdata", "local", "nvidia", "dxcache"]),
+        (ShaderCache, &["appdata", "local", "nvidia", "glcache"]),
+        (
+            ShaderCache,
+            &[
+                "appdata",
+                "locallow",
+                "nvidia",
+                "perdriverversion",
+                "dxcache",
+            ],
+        ),
+        (ShaderCache, &["appdata", "local", "amd", "dxcache"]),
+        (ShaderCache, &["appdata", "local", "amd", "dxccache"]),
+        (ShaderCache, &["appdata", "local", "amd", "glcache"]),
+        (ShaderCache, &["appdata", "local", "amd", "vkcache"]),
+        (ShaderCache, &["appdata", "local", "d3dscache"]),
+        (ShaderCache, &["steamapps", "shadercache"]),
+        // iTunes from Apple's site, and the programs from the Microsoft Store
+        (
+            PhoneBackup,
+            &[
+                "appdata",
+                "roaming",
+                "apple computer",
+                "mobilesync",
+                "backup",
+            ],
+        ),
+        (
+            PhoneBackup,
+            &["users", "*", "apple", "mobilesync", "backup"],
+        ),
     ]
 };
 
@@ -267,6 +479,12 @@ fn file_kind(tree: &Tree, id: NodeId) -> Option<HintKind> {
             || DISK_PLACES.into_iter().any(is_in);
         return relevant.then_some(HintKind::VirtualDisk);
     }
+    if name.eq_ignore_ascii_case(b"hiberfil.sys") {
+        return is_in(&["?:"]).then_some(HintKind::Hibernation);
+    }
+    if name.eq_ignore_ascii_case(b"memory.dmp") {
+        return is_in(&["?:", "windows"]).then_some(HintKind::MemoryDump);
+    }
     let is_installer = [".msi", ".exe"].into_iter().any(has_extension);
     (is_installer && is_in(&["users", "*", "downloads"])).then_some(HintKind::InstallerLeftover)
 }
@@ -303,6 +521,7 @@ fn is_at(tree: &Tree, id: NodeId, place: &[&str]) -> bool {
             match wanted.next() {
                 None => return true,
                 Some(&"*") => {}
+                Some(&"?:") if matches!(part, [letter, b':'] if letter.is_ascii_alphabetic()) => {}
                 Some(name) if part.eq_ignore_ascii_case(name.as_bytes()) => {}
                 Some(_) => return false,
             }

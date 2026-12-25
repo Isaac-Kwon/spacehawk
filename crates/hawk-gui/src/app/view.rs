@@ -414,6 +414,12 @@ pub(crate) fn hint_texts(kind: HintKind) -> (Text, Text) {
         HintKind::PackageCache => (Text::HintPackageCache, Text::HintPackageCacheHelp),
         HintKind::RecycleBin => (Text::HintRecycleBin, Text::HintRecycleBinHelp),
         HintKind::InstallerLeftover => (Text::HintInstaller, Text::HintInstallerHelp),
+        HintKind::OldWindows => (Text::HintOldWindows, Text::HintOldWindowsHelp),
+        HintKind::MemoryDump => (Text::HintMemoryDump, Text::HintMemoryDumpHelp),
+        HintKind::BrowserCache => (Text::HintBrowserCache, Text::HintBrowserCacheHelp),
+        HintKind::ShaderCache => (Text::HintShaderCache, Text::HintShaderCacheHelp),
+        HintKind::PhoneBackup => (Text::HintPhoneBackup, Text::HintPhoneBackupHelp),
+        HintKind::Hibernation => (Text::HintHibernation, Text::HintHibernationHelp),
     }
 }
 
@@ -515,6 +521,20 @@ mod tests {
             Text::DeleteSomeFailed
         );
         assert_eq!(results_text(&[failed, lost]), Text::DeleteSomeLost);
+    }
+
+    #[test]
+    fn every_kind_of_hint_has_its_own_texts() {
+        let mut seen = Vec::new();
+        for kind in HintKind::ALL {
+            let (title, help) = hint_texts(kind);
+            assert!(!seen.contains(&title) && !seen.contains(&help), "{kind}");
+            seen.extend([title, help]);
+        }
+        for lang in [Lang::Ko, Lang::En] {
+            let help = t(lang, hint_texts(HintKind::Hibernation).1);
+            assert!(help.contains("powercfg /h off"));
+        }
     }
 
     #[test]
