@@ -1,0 +1,173 @@
+# CLAUDE.md
+
+Standing instructions for coding sessions on spacehawk, a Windows disk space analyzer in safe
+Rust. `KICKOFF.md` is the full brief; read it before non-trivial work. If this file and
+KICKOFF.md disagree, KICKOFF.md wins.
+
+Current milestone: **M0** (skeleton and feasibility checks). Do not start the next milestone
+without the owner.
+
+## Working agreements (from the owner)
+
+- **Build and test on GitHub Actions, not on the development machine.** Do not run
+  `cargo build`, `check`, `clippy`, `test`, `run`, `doc` or `bench` locally, and do not run
+  project binaries. Locally allowed: `cargo fmt`, `cargo tree`, `cargo metadata`,
+  `cargo generate-lockfile`, and reading sources.
+- Iterate by pushing and reading CI: `gh run list`, `gh run view <id> --log-failed`,
+  `gh run download <id>`.
+- Because nothing is compiled locally, open the crate source and confirm every external
+  signature, module path, trait bound and feature gate before using it.
+- **Commit in detail** (what and why) and **push frequently** to
+  `github.com/Isaac-Kwon/spacehawk`, branch `main`.
+- **Never add a dependency and never install anything without asking first.**
+- **Ask the owner** for any run that needs administrator rights or reads the real `C:`
+  volume on their machine.
+- **Stop after each milestone** and report: what works; how it was checked, with actual
+  output; which problems remain; the next step; what was not tested.
+
+## Hard rules (KICKOFF section 2)
+
+1. Scanning is read-only. Open volumes for reading only.
+2. Delete to the Recycle Bin by default. First show the items, their count and allocated
+   size, and ask for confirmation. If an item cannot go to the Recycle Bin, fail. Never fall
+   back to permanent deletion.
+3. Permanent deletion has its own menu item and its own confirmation dialog.
+4. Never delete system items: `C:\Windows`, `Program Files`, `ProgramData`, drive roots,
+   user profile roots, `pagefile.sys` and the like.
+5. Just before deleting, check that the target still matches the scan (size, creation time,
+   modified time, attributes). If not, abort.
+6. Never follow junctions or symbolic links when counting or deleting.
+7. Never read the contents of online-only files (it triggers a download). Metadata only.
+8. WinDirStat is GPL. Do not copy or port its source or icons, or code from other NTFS
+   implementations. Write the treemap from published algorithms.
+9. Tests delete only inside temporary folders they created.
+
+## No unsafe, no extra dependencies (KICKOFF sections 2 and 4)
+
+- `unsafe` is banned without exception: code, tests, build scripts, examples, macros. Every
+  crate root (`src/lib.rs`, `src/main.rs`, `build.rs`, each `examples/*.rs` and `tests/*.rs`)
+  starts with `#![forbid(unsafe_code)]`; every crate has `[lints] workspace = true`.
+- No workarounds: no `unsafe` hidden in another crate, a macro, C code or `include!`, and no
+  calling PowerShell or another program to do what would need `unsafe`. If something is only
+  possible with `unsafe`, drop or reduce the feature and tell the owner.
+- Do not call Win32 directly. Use the standard library, safe WinRT APIs and Microsoft's safe
+  wrappers.
+- Allowlist: `windows-reactor`, `windows-canvas` (`reactor` feature), `windows-text`,
+  `windows` (WinRT only; never `Win32_*` or `Wdk_*`). All `=0.101.0`, upgraded together.
+  Record every change in `docs/dependencies.md`.
+- Do not implement cryptography, compression or network protocols.
+
+## Safe approaches to use (KICKOFF section 4)
+
+- Windows, lists, menus, dialogs: `windows-reactor`, virtualized lists, tree flattened to its
+  expanded rows.
+- Treemap: render into our own pixel buffer, show it with `create_bitmap`.
+- Volume reads: `std::fs::OpenOptions` on `\\.\C:` plus `FileExt::seek_read`; geometry from
+  the boot sector. The MFT parser is ours.
+- Directory walking: `std::fs::read_dir` and `std::os::windows::fs::MetadataExt`.
+- `fsutil` (in `hawk-platform`) is for tests and feasibility checks only, never for features.
+- Recycle Bin and deletion: WinRT `StorageFile`/`StorageFolder` `DeleteAsync`.
+- Capacity and allocated size of special files: WinRT properties `System.Capacity`,
+  `System.FreeSpace`, `System.FileAllocationSize`.
+- External programs: by absolute path with `std::process::Command`, only where KICKOFF
+  allows it (Explorer, terminal, `System32\vssadmin.exe`). Never assemble shell strings. If
+  `vssadmin` output cannot be parsed, report "unidentified".
+- Parallelism, errors, logging, CSV/JSON, settings: our own, on the standard library. Escape
+  CSV cells that could be read as formulas.
+
+## Robustness
+
+- Read bytes only through bounds-checked accessors. Use `checked_*` arithmetic for every size
+  and offset from disk or a file. Never let such a value drive an unbounded allocation.
+- Never panic or loop forever on malformed input: no indexing, `unwrap` or `expect` on
+  data-dependent values outside tests.
+- `/DEPENDENTLOADFLAG:0x800` restricts DLL search to System32. If it breaks loading of the
+  Windows App Runtime, remove it and tell the owner.
+
+## Architecture (KICKOFF section 5)
+
+- Store the tree in an arena (`Vec<Node>`, `u32` indices), names in one shared buffer, no full
+  path per node. Preserve names that are not valid UTF-16.
+- MFT scanner when elevated on local NTFS; parallel directory walker otherwise. Both produce
+  the same model.
+- Never do I/O, aggregation or full sorts on the GUI thread.
+- Squarified or cushion treemap; cache the layout; merge items under one pixel; render once
+  to a bitmap and overlay only selection and highlights.
+
+## Size accounting (KICKOFF section 6)
+
+- Show allocated size by default, logical size alongside. Units are multiples of 1024,
+  labelled clearly; never mix GB and GiB.
+- Online-only files count their local allocation (often 0) and get an icon.
+- Count hard links once (by file ID). Include alternate data streams and directory indexes.
+  Resident files use no clusters of their own. Follow `$ATTRIBUTE_LIST` extension records.
+- Align volume reads to the sector size; do not hard-code 512.
+- MFT: apply fixups, follow `$MFT` fragmentation, check parent sequence numbers, collect
+  missing or cyclic parents under "Orphaned items".
+- Report and list folders skipped for access denied; never count them silently as 0.
+- Support paths over 260 characters.
+- Directory walker sizes are estimates (cluster round-up; online-only as 0;
+  `System.FileAllocationSize` only for sparse and compressed files; hard links not
+  deduplicated). Label them "estimated".
+
+## Testing (KICKOFF section 10)
+
+- Walker: regular, hard-linked, symlinked, ADS, long-path and Korean-named files in a temp
+  folder. Only tests may use `mklink /J` and `fsutil`.
+- MFT: images built in WSL without root (`mkntfs -F`, `ntfscp`), checked against `ntfsls` and
+  `ntfsinfo`; corruption by modifying bytes; fuzz with random and mutated records.
+- Compare both scanners on one target and explain differences.
+- Randomized tests use our own seeded generator and print the seed on failure.
+- Invariants: parent = children + own share; treemap rectangles do not overlap and area is
+  proportional to size.
+- Deletion: protected paths refused, files beyond a junction survive, changed files refused.
+  Verify `DeleteAsync` never becomes permanent deletion (removable drives); disable deletion
+  where that cannot be guaranteed.
+
+## Commands
+
+CI runs these. Per the working agreements, only `cargo fmt` is run locally. The harness moves
+the mouse cursor, injects mouse input, takes screenshots and reads the given drive, so ask
+before running it on the owner's machine.
+
+```
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo run --locked -p xtask -- enforce
+cargo run --locked -p xtask -- pe-info --expect-load-flags 0x800 --system-imports-only <exe>...
+hawk feasibility boot-sector <DRIVE> [--report <path>]
+hawk feasibility volume-props <DRIVE> [--report <path>]
+hawk feasibility recycle [--dir <dir>] [--report <path>]
+hawk feasibility alloc-size [--dir <dir>] [--report <path>]
+ci/run-feasibility.ps1 [-BinDir target\release] [-OutDir feasibility-out] [-Drive C:]
+```
+
+Feasibility programs print `key: value` lines ending in `RESULT: PASS|FAIL|SKIP` and exit
+with 0 (PASS), 1 (FAIL), 2 (usage) or 3 (SKIP).
+
+## Repository map
+
+| Path | Contents | Limits |
+|---|---|---|
+| `crates/hawk-model` | Tree arena, aggregation, filters, extension statistics | Platform-independent; no platform calls |
+| `crates/hawk-scan` | `Scanner` trait, MFT scanner, directory walker | Platform calls go through `hawk-platform`; read-only |
+| `crates/hawk-treemap` | Treemap layout | GUI-independent, computation only |
+| `crates/hawk-actions` | Recycle Bin, deletion, Explorer integration, safety checks | No `windows` crate and no `Command`; goes through `hawk-platform` |
+| `crates/hawk-platform` | Volume reads, WinRT calls, launching programs | The only crate that may use `windows`, open volumes or (besides `xtask`) use `std::process::Command` |
+| `crates/hawk-cli` | `hawk`: scanning, export, benchmarking, feasibility | No UI crates |
+| `crates/hawk-gui` | `spacehawk`: windows, lists, treemap view; GUI examples | The only crate that may use the preview UI crates |
+| `xtask` | `enforce` and `pe-info` | Standard library only; may use `Command` |
+| `ci/` | Scripts used by CI, including the feasibility harness | |
+| `docs/` | `dependencies.md` (enforced by CI), `feasibility.md` (M0 report) | |
+| `.github/workflows/ci.yml` | Jobs `enforce`, `lint-test`, `portable`, `feasibility` | |
+
+## Facts to remember
+
+- Rust 1.100.1 (`rust-toolchain.toml`), edition 2024, resolver 3. The UI crates need 1.95+.
+- `.cargo/config.toml` links the C runtime statically for `x86_64-pc-windows-msvc`. Setting
+  `RUSTFLAGS` would override it.
+- `windows-reactor` is framework-dependent: it needs the Windows App Runtime 2.x (2.6.4 or
+  later) and shows a message box offering the download when it is missing.
+- The CI `portable` job builds and tests every crate except `hawk-gui` on Linux, so keep
+  Windows-only code behind `cfg(windows)` without leaving unused items on Linux.
