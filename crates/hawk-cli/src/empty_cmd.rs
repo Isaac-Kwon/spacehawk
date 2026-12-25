@@ -4,15 +4,19 @@ use std::ffi::OsString;
 use std::path::{MAIN_SEPARATOR, PathBuf};
 use std::process::ExitCode;
 
-use hawk_model::Tree;
 use hawk_model::empty::{EmptyFolders, empty_folders};
 use hawk_model::format::filetime_utc;
+use hawk_model::{NodeId, Tree};
 
 use crate::args::{self, DEFAULT_TOP, Method};
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict};
 use crate::scan_cmd::{self, printable};
+
+/// Why nothing can be said about a scan that lost entries.
+const LOST: &str = "the MFT has damaged records or entries without a folder, so no folder is \
+                    known to be empty; try --walk";
 
 /// The arguments of `hawk empty`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +53,11 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 /// Runs `hawk empty` and returns the exit code.
 pub fn run(arguments: &Args, json: bool) -> ExitCode {
     if json {
-        return json_out::finish("empty", Err("--json is not written yet".to_string()));
+        let Args { path, method, top } = arguments;
+        return json_out::run_scan("empty", path, *method, None, |result| {
+            let found = empty_folders(&result.tree, *top);
+            json_fields(&result.tree, result.stats.entry_errors, &found)
+        });
     }
     let mut report = Report::new("empty");
     let verdict = match scan_cmd::scan(&arguments.path, arguments.method, None) {
@@ -67,13 +75,28 @@ pub fn run(arguments: &Args, json: bool) -> ExitCode {
     crate::finish(&report, &verdict, None)
 }
 
+/// The `folders` of an entry are the empty folders inside, at all levels.
+fn json_fields(tree: &Tree, unreadable: u64, found: &EmptyFolders) -> Result<Fields, String> {
+    if found.lost {
+        return Err(LOST.to_string());
+    }
+    let ids: Vec<NodeId> = found.entries.iter().map(|entry| entry.id).collect();
+    Ok(json_out::fields([
+        ("unreadable_entries", unreadable.into()),
+        ("in_program_place", found.in_program_place.into()),
+        ("empty_folders", found.total.into()),
+        ("omitted", omitted(found).into()),
+        ("entries", json_out::entries(tree, &ids)),
+    ]))
+}
+
+fn omitted(found: &EmptyFolders) -> u64 {
+    found.total.saturating_sub(found.entries.len() as u64)
+}
+
 fn describe(tree: &Tree, found: &EmptyFolders, report: &mut Report) -> Verdict {
     if found.lost {
-        return Verdict::Fail(
-            "the MFT has damaged records or entries without a folder, so no folder is known to \
-             be empty; try --walk"
-                .to_string(),
-        );
+        return Verdict::Fail(LOST.to_string());
     }
     report.add(
         "notice",
@@ -85,10 +108,9 @@ fn describe(tree: &Tree, found: &EmptyFolders, report: &mut Report) -> Verdict {
             "the target belongs to Windows or to programs, so nothing in it is listed",
         );
     }
-    let listed = found.entries.len();
     report.add("empty_folders", found.total);
-    report.add("omitted", found.total.saturating_sub(listed as u64));
-    if listed > 0 {
+    report.add("omitted", omitted(found));
+    if !found.entries.is_empty() {
         report.raw(&format!(
             "{:>13}  {:<20}  {}",
             "folders in it", "modified", "path"
@@ -107,7 +129,8 @@ fn describe(tree: &Tree, found: &EmptyFolders, report: &mut Report) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use hawk_model::{NewNode, NodeFlags, NodeId, NodeKind, names};
+    use hawk_model::json::Json;
+    use hawk_model::{NewNode, NodeFlags, NodeKind, names};
 
     use super::*;
 
@@ -182,6 +205,30 @@ mod tests {
         assert!(text.contains(&row), "{text}");
         assert!(!text.contains("other") && !text.contains("inner"), "{text}");
         assert!(text.ends_with("RESULT: PASS\n"), "{text}");
+    }
+
+    #[test]
+    fn json_has_the_totals_and_the_folders() {
+        let mut tree = Tree::new(&names::wide("/data"));
+        let root = tree.root();
+        let outer = folder(&mut tree, root, "outer");
+        folder(&mut tree, outer, "inner");
+        folder(&mut tree, root, "other");
+        let fields = json_fields(&tree, 4, &empty_folders(&tree, 1));
+        let expected = json_out::fields([
+            ("unreadable_entries", 4_u32.into()),
+            ("in_program_place", false.into()),
+            ("empty_folders", 2_u32.into()),
+            ("omitted", 1_u32.into()),
+            ("entries", json_out::entries(&tree, &[outer])),
+        ]);
+        assert_eq!(fields, Ok(expected));
+        let entry = Json::Object(json_out::entry(&tree, outer));
+        assert_eq!(entry.get("folders"), Some(&1_u32.into()));
+
+        tree.set_flags(root, NodeFlags::ENTRIES_LOST);
+        let fields = json_fields(&tree, 0, &empty_folders(&tree, 1));
+        assert_eq!(fields, Err(LOST.to_string()));
     }
 
     #[test]

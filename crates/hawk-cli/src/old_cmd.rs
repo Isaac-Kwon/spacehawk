@@ -8,10 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hawk_model::Tree;
 use hawk_model::age::{OldEntries, TICKS_PER_DAY, old_entries};
 use hawk_model::format::filetime_utc;
+use hawk_model::json::Json;
 use hawk_scan::ScanResult;
 
 use crate::args::{self, DEFAULT_TOP, Method};
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
 
@@ -53,15 +54,21 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 
 /// Runs `hawk old` and returns the exit code.
 pub fn run(arguments: &Args, json: bool) -> ExitCode {
+    let look = |tree: &Tree| {
+        let cutoff = cutoff(SystemTime::now(), arguments.days);
+        (cutoff, old_entries(tree, cutoff, arguments.top))
+    };
     if json {
-        return json_out::finish("old", Err("--json is not written yet".to_string()));
+        return json_out::run_scan("old", &arguments.path, Method::Best, None, |result| {
+            let (cutoff, found) = look(&result.tree);
+            Ok(json_fields(&result.tree, arguments.days, cutoff, &found))
+        });
     }
     let mut report = Report::new("old");
     let verdict = match scan_cmd::scan(&arguments.path, Method::Best, None) {
         Ok(result) => {
             describe_scan(&result, &mut report);
-            let cutoff = cutoff(SystemTime::now(), arguments.days);
-            let found = old_entries(&result.tree, cutoff, arguments.top);
+            let (cutoff, found) = look(&result.tree);
             report.add("days", arguments.days);
             report.add("last_modified_before", filetime_utc(cutoff));
             describe(&result.tree, &found, &mut report);
@@ -99,6 +106,21 @@ fn cutoff(now: SystemTime, days: u64) -> u64 {
         .and_then(|seconds| seconds.checked_mul(10_000_000))
         .and_then(|ticks| ticks.checked_sub(days.checked_mul(TICKS_PER_DAY)?))
         .unwrap_or(0)
+}
+
+fn json_fields(tree: &Tree, days: u64, cutoff: u64, found: &OldEntries) -> Fields {
+    let entries = found.entries.iter().map(|old| {
+        let mut entry = json_out::entry(tree, old.id);
+        entry.push(("newest".to_string(), json_out::time(old.newest)));
+        Json::Object(entry)
+    });
+    json_out::fields([
+        ("days", days.into()),
+        ("last_modified_before", json_out::time(cutoff)),
+        ("found_allocated", found.allocated.into()),
+        ("omitted", found.omitted.into()),
+        ("entries", Json::array(entries)),
+    ])
 }
 
 fn describe(tree: &Tree, found: &OldEntries, report: &mut Report) {
@@ -221,6 +243,41 @@ mod tests {
             )),
             "{text}"
         );
+    }
+
+    #[test]
+    fn json_has_the_newest_time_of_each_entry() {
+        let mut tree = Tree::new(&names::wide("root"));
+        let node = NewNode {
+            name: &names::wide("a"),
+            kind: NodeKind::Dir,
+            flags: NodeFlags::default(),
+            logical: 0,
+            allocated: 4096,
+            modified: 0,
+            created: 0,
+            attributes: 0,
+        };
+        let id = tree.add_child(tree.root(), &node).expect("add");
+        let found = OldEntries {
+            entries: vec![OldEntry { id, newest: TICKS }],
+            allocated: 6144,
+            omitted: 3,
+        };
+        let mut entry = json_out::entry(&tree, id);
+        entry.push(("newest".to_string(), "2026-12-25T10:04:00Z".into()));
+        let expected = json_out::fields([
+            ("days", 30_u32.into()),
+            ("last_modified_before", "2026-12-25T10:04:00Z".into()),
+            ("found_allocated", 6144_u32.into()),
+            ("omitted", 3_u32.into()),
+            ("entries", Json::array([Json::Object(entry)])),
+        ]);
+        assert_eq!(json_fields(&tree, 30, TICKS, &found), expected);
+
+        let unknown = Json::Object(json_fields(&tree, 30, 0, &OldEntries::default()));
+        assert_eq!(unknown.get("last_modified_before"), Some(&Json::Null));
+        assert_eq!(unknown.get("entries"), Some(&Json::array([])));
     }
 
     #[test]

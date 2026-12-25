@@ -7,10 +7,11 @@ use std::process::ExitCode;
 
 use hawk_model::artifacts::{ArtifactKind, Project, find_projects};
 use hawk_model::format::filetime_utc;
+use hawk_model::json::Json;
 use hawk_model::{NodeId, Tree, names};
 
 use crate::args::{self, DEFAULT_TOP, Method};
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::old_cmd::describe_scan;
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::{self, printable};
@@ -43,7 +44,10 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 /// Runs `hawk builds` and returns the exit code.
 pub fn run(arguments: &Args, json: bool) -> ExitCode {
     if json {
-        return json_out::finish("builds", Err("--json is not written yet".to_string()));
+        return json_out::run_scan("builds", &arguments.path, Method::Best, None, |result| {
+            let projects = find_projects(&result.tree);
+            Ok(json_fields(&result.tree, &projects, arguments.top))
+        });
     }
     let mut report = Report::new("builds");
     let verdict = match scan_cmd::scan(&arguments.path, Method::Best, None) {
@@ -61,15 +65,96 @@ pub fn run(arguments: &Args, json: bool) -> ExitCode {
     crate::finish(&report, &verdict, None)
 }
 
+/// What both outputs say about all projects together.
+struct Summary<'a> {
+    allocated: u64,
+    /// The first projects, as many as wanted.
+    listed: &'a [Project],
+    omitted: usize,
+    /// The kinds that were found, also in projects that are not listed.
+    kinds: BTreeSet<ArtifactKind>,
+}
+
+fn summary(projects: &[Project], top: usize) -> Summary<'_> {
+    Summary {
+        allocated: projects
+            .iter()
+            .fold(0u64, |sum, project| sum.saturating_add(project.allocated)),
+        listed: projects.get(..top).unwrap_or(projects),
+        omitted: projects.len().saturating_sub(top),
+        kinds: projects
+            .iter()
+            .flat_map(|project| &project.artifacts)
+            .map(|artifact| artifact.kind)
+            .collect(),
+    }
+}
+
+fn json_fields(tree: &Tree, projects: &[Project], top: usize) -> Fields {
+    let summary = summary(projects, top);
+    let listed = summary.listed.iter().map(|project| {
+        let artifacts = project.artifacts.iter().map(|artifact| {
+            let mut fields = path_fields(tree, artifact.id);
+            fields.extend(json_out::fields([
+                ("kind", machine_name(artifact.kind).into()),
+                ("allocated", tree.total_allocated(artifact.id).into()),
+            ]));
+            Json::Object(fields)
+        });
+        let mut fields = path_fields(tree, project.root);
+        fields.extend(json_out::fields([
+            ("allocated", project.allocated.into()),
+            ("source_modified", json_out::time(project.source_modified)),
+            ("artifacts", Json::array(artifacts)),
+        ]));
+        Json::Object(fields)
+    });
+    let advice = summary.kinds.iter().map(|&kind| {
+        Json::object([
+            ("kind", machine_name(kind).into()),
+            ("advice", kind.advice().into()),
+        ])
+    });
+    json_out::fields([
+        ("found_projects", projects.len().into()),
+        ("found_allocated", summary.allocated.into()),
+        ("omitted", summary.omitted.into()),
+        ("projects", Json::array(listed)),
+        ("advice", Json::array(advice)),
+    ])
+}
+
+/// The path of an entry, and the exact one if that is needed.
+fn path_fields(tree: &Tree, id: NodeId) -> Fields {
+    let mut fields = json_out::entry(tree, id);
+    fields.retain(|(name, _)| name == "path" || name == "path_utf16");
+    fields
+}
+
+/// The name of a kind in the JSON output. Programs compare it, so it must not change.
+fn machine_name(kind: ArtifactKind) -> &'static str {
+    match kind {
+        ArtifactKind::RustTarget => "rust_target",
+        ArtifactKind::NodeModules => "node_modules",
+        ArtifactKind::DotnetBuild => "dotnet_build",
+        ArtifactKind::CMakeBuild => "cmake_build",
+        ArtifactKind::GradleBuild => "gradle_build",
+        ArtifactKind::PythonVenv => "python_venv",
+        ArtifactKind::PythonCache => "python_cache",
+    }
+}
+
 /// Adds the totals, the first `top` projects, and advice for every kind that was found.
 fn describe(tree: &Tree, projects: &[Project], top: usize, report: &mut Report) {
-    let allocated = projects
-        .iter()
-        .fold(0u64, |sum, project| sum.saturating_add(project.allocated));
+    let Summary {
+        allocated,
+        listed,
+        omitted,
+        kinds,
+    } = summary(projects, top);
     report.add_bytes("found_allocated", allocated);
     report.add("projects", projects.len());
-    report.add("omitted", projects.len().saturating_sub(top));
-    let listed = projects.get(..top).unwrap_or(projects);
+    report.add("omitted", omitted);
     if !listed.is_empty() {
         report.raw(&format!(
             "{:>12}  {:<20}  {}",
@@ -92,11 +177,6 @@ fn describe(tree: &Tree, projects: &[Project], top: usize, report: &mut Report) 
             ));
         }
     }
-    let kinds: BTreeSet<ArtifactKind> = projects
-        .iter()
-        .flat_map(|project| &project.artifacts)
-        .map(|artifact| artifact.kind)
-        .collect();
     for kind in kinds {
         report.add("advice", format_args!("{kind}: {}", kind.advice()));
     }
@@ -216,6 +296,44 @@ mod tests {
         assert!(!text.contains("three"), "{text}");
         assert_eq!(text.matches("advice: Rust target: ").count(), 1, "{text}");
         assert_eq!(text.matches("advice: ").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn json_has_the_projects_and_the_advice_for_every_kind() {
+        let mut tree = Tree::new(&names::wide("root"));
+        let projects = [
+            project(&mut tree, "one", "target", ArtifactKind::RustTarget),
+            project(&mut tree, "two", "venv", ArtifactKind::PythonVenv),
+        ];
+        let advice = |name: &str, kind: ArtifactKind| {
+            Json::object([("kind", name.into()), ("advice", kind.advice().into())])
+        };
+        let sep = MAIN_SEPARATOR;
+        let artifact = Json::object([
+            ("path", format!("root{sep}one{sep}sub{sep}target").into()),
+            ("kind", "rust_target".into()),
+            ("allocated", 2048_u32.into()),
+        ]);
+        let listed = Json::object([
+            ("path", format!("root{sep}one").into()),
+            ("allocated", 2048_u32.into()),
+            ("source_modified", Json::Null),
+            ("artifacts", Json::array([artifact])),
+        ]);
+        let expected = json_out::fields([
+            ("found_projects", 2_u32.into()),
+            ("found_allocated", 4096_u32.into()),
+            ("omitted", 1_u32.into()),
+            ("projects", Json::array([listed])),
+            (
+                "advice",
+                Json::array([
+                    advice("rust_target", ArtifactKind::RustTarget),
+                    advice("python_venv", ArtifactKind::PythonVenv),
+                ]),
+            ),
+        ]);
+        assert_eq!(json_fields(&tree, &projects, 1), expected);
     }
 
     #[test]

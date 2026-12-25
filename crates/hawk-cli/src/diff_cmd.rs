@@ -7,13 +7,14 @@ use std::process::ExitCode;
 
 use hawk_model::diff::{Diff, DiffEntry, DiffId, DiffKind, Presence};
 use hawk_model::format::filetime_utc;
+use hawk_model::json::Json;
 use hawk_model::names;
 use hawk_model::snapshot::{EXTENSION, SMALL_FILE, Snapshot};
 use hawk_platform::app_files;
 
 use crate::args;
 use crate::compare::signed;
-use crate::json_out;
+use crate::json_out::{self, Fields};
 use crate::report::{Report, Verdict, human_bytes};
 use crate::scan_cmd::printable;
 use crate::snapshot_cmd;
@@ -62,7 +63,9 @@ pub fn parse(arguments: &[OsString]) -> Result<Args, String> {
 /// Runs `hawk diff` and returns the exit code.
 pub fn run(arguments: &Args, json: bool) -> ExitCode {
     if json {
-        return json_out::finish("diff", Err("--json is not written yet".to_string()));
+        let result = compare(arguments)
+            .map(|(before, after, diff)| json_fields(arguments, &before, &after, &diff));
+        return json_out::finish("diff", result);
     }
     let mut report = Report::new("diff");
     report.add("old", arguments.old.display());
@@ -75,6 +78,16 @@ pub fn run(arguments: &Args, json: bool) -> ExitCode {
 }
 
 fn diff(arguments: &Args, report: &mut Report) -> Result<(), String> {
+    let (before, after, diff) = compare(arguments)?;
+    describe(&before, &after, &diff, report);
+    for line in table(&diff, arguments.depth, arguments.top) {
+        report.raw(&line);
+    }
+    Ok(())
+}
+
+/// Reads or makes both snapshots and compares them.
+fn compare(arguments: &Args) -> Result<(Snapshot, Snapshot, Diff), String> {
     let before = read(&arguments.old)?;
     let after = if is_snapshot(&arguments.new) {
         read(&arguments.new)?
@@ -82,11 +95,7 @@ fn diff(arguments: &Args, report: &mut Report) -> Result<(), String> {
         snapshot_cmd::take(&arguments.new)?.0
     };
     let diff = Diff::compare(&before, &after).map_err(|error| error.to_string())?;
-    describe(&before, &after, &diff, report);
-    for line in table(&diff, arguments.depth, arguments.top) {
-        report.raw(&line);
-    }
-    Ok(())
+    Ok((before, after, diff))
 }
 
 /// Whether to read `path` as a snapshot instead of scanning it. A file cannot be scanned,
@@ -104,8 +113,104 @@ fn read(path: &Path) -> Result<Snapshot, String> {
     Snapshot::read_from(&mut BufReader::new(file)).map_err(|error| failed(&error))
 }
 
+fn json_fields(arguments: &Args, before: &Snapshot, after: &Snapshot, diff: &Diff) -> Fields {
+    let side = |snapshot: &Snapshot| {
+        Json::object([
+            ("allocated", total(snapshot).into()),
+            ("taken", json_out::time(snapshot.info.taken)),
+        ])
+    };
+    let root = after.tree.name_lossy(after.tree.root());
+    let (changes, omitted) = json_children(diff, diff.root(), arguments.depth, arguments.top);
+    json_out::fields([
+        ("old", arguments.old.to_string_lossy().as_ref().into()),
+        ("new", arguments.new.to_string_lossy().as_ref().into()),
+        ("target", root.as_str().into()),
+        ("before", side(before)),
+        ("after", side(after)),
+        ("change", growth(total(before), total(after)).into()),
+        ("mixed_accuracy", diff.mixed_accuracy.into()),
+        (
+            "estimated",
+            (before.info.estimated || after.info.estimated).into(),
+        ),
+        ("incomplete", diff.incomplete.into()),
+        ("small_file_limit", SMALL_FILE.into()),
+        ("omitted", omitted.into()),
+        ("changes", changes),
+    ])
+}
+
+/// The largest changes in a folder, `depth` levels deep with `top` entries per folder, and
+/// how many entries of the folder itself are left out. Recurses at most `depth` (up to
+/// [`MAX_DEPTH`]) levels.
+fn json_children(
+    changes: &impl Changes,
+    folder: DiffId,
+    depth: usize,
+    top: usize,
+) -> (Json, usize) {
+    let children = changes.children(folder);
+    let shown = if depth == 0 { 0 } else { top };
+    let listed: Vec<Json> = children
+        .iter()
+        .take(shown)
+        .filter_map(|&id| {
+            let entry = changes.entry(id)?;
+            let (inner, omitted) = json_children(changes, id, depth.saturating_sub(1), top);
+            let mut fields = name_fields(&entry, &changes.name_wide(id));
+            fields.extend(json_out::fields([
+                ("kind", kind_name(entry.kind).into()),
+                ("presence", presence_name(entry.presence).into()),
+                ("before", entry.before.into()),
+                ("after", entry.after.into()),
+                ("change", growth(entry.before, entry.after).into()),
+                ("omitted", omitted.into()),
+                ("children", inner),
+            ]));
+            Some(Json::Object(fields))
+        })
+        .collect();
+    let omitted = children.len().saturating_sub(listed.len());
+    (Json::Array(listed), omitted)
+}
+
+/// The name, `null` for the sum of small files, and as in an export the exact one if it
+/// cannot be written as text.
+fn name_fields(entry: &DiffEntry, wide: &[u16]) -> Fields {
+    if entry.kind == DiffKind::SmallFiles {
+        return json_out::fields([("name", Json::Null)]);
+    }
+    let mut fields = json_out::fields([("name", names::lossy(wide).into())]);
+    if String::from_utf16(wide).is_err() {
+        let units = wide.iter().map(|&unit| u32::from(unit).into());
+        fields.push(("name_utf16".to_string(), Json::array(units)));
+    }
+    fields
+}
+
+/// Programs compare these names and those of [`presence_name`], so they must not change.
+fn kind_name(kind: DiffKind) -> &'static str {
+    match kind {
+        DiffKind::Folder => "folder",
+        DiffKind::File => "file",
+        DiffKind::SmallFiles => "small_files",
+    }
+}
+
+fn presence_name(presence: Presence) -> &'static str {
+    match presence {
+        Presence::Both => "both",
+        Presence::OnlyBefore => "only_before",
+        Presence::OnlyAfter => "only_after",
+    }
+}
+
+fn total(snapshot: &Snapshot) -> u64 {
+    snapshot.tree.total_allocated(snapshot.tree.root())
+}
+
 fn describe(before: &Snapshot, after: &Snapshot, diff: &Diff, report: &mut Report) {
-    let total = |snapshot: &Snapshot| snapshot.tree.total_allocated(snapshot.tree.root());
     let (old, new) = (total(before), total(after));
     let root = after.tree.name_lossy(after.tree.root());
     report.add("target", printable(&root));
@@ -145,11 +250,11 @@ fn describe(before: &Snapshot, after: &Snapshot, diff: &Diff, report: &mut Repor
     );
 }
 
-/// What the table needs of a [`Diff`].
+/// What the lists of changes need of a [`Diff`].
 trait Changes {
     fn root(&self) -> DiffId;
     fn entry(&self, id: DiffId) -> Option<DiffEntry>;
-    fn name(&self, id: DiffId) -> String;
+    fn name_wide(&self, id: DiffId) -> Vec<u16>;
     /// Largest change first.
     fn children(&self, id: DiffId) -> Vec<DiffId>;
 }
@@ -163,8 +268,8 @@ impl Changes for Diff {
         self.entry(id)
     }
 
-    fn name(&self, id: DiffId) -> String {
-        names::lossy(&self.name_wide(id))
+    fn name_wide(&self, id: DiffId) -> Vec<u16> {
+        self.name_wide(id)
     }
 
     fn children(&self, id: DiffId) -> Vec<DiffId> {
@@ -210,7 +315,7 @@ fn add_children(
             signed(growth(entry.before, entry.after)),
             human_bytes(entry.before),
             human_bytes(entry.after),
-            label(&entry, &changes.name(id)),
+            label(&entry, &names::lossy(&changes.name_wide(id))),
         ));
         if entry.kind == DiffKind::Folder {
             add_children(changes, id, level + 1, depth, top, lines);
@@ -305,8 +410,8 @@ mod tests {
             self.0.get(id.0 as usize).map(|made| made.0)
         }
 
-        fn name(&self, id: DiffId) -> String {
-            self.0[id.0 as usize].1.to_string()
+        fn name_wide(&self, id: DiffId) -> Vec<u16> {
+            names::wide(self.0[id.0 as usize].1)
         }
 
         fn children(&self, id: DiffId) -> Vec<DiffId> {
@@ -366,6 +471,82 @@ mod tests {
         assert_eq!(lines.len(), 5, "{lines:?}");
         assert_eq!(lines[3], row("", "", "", "  ... 1 more"));
         assert_eq!(lines[4], row("", "", "", "... 2 more"));
+    }
+
+    #[test]
+    fn json_nests_the_changes_and_counts_what_the_limits_hide() {
+        let (changes, omitted) = json_children(&made(), DiffId(0), 2, 2);
+        assert_eq!(omitted, 1);
+        assert_eq!(
+            changes.to_string(),
+            "[{\"name\":\"sub\",\"kind\":\"folder\",\"presence\":\"both\",\
+             \"before\":1048576,\"after\":6291456,\"change\":5242880,\"omitted\":0,\
+             \"children\":[{\"name\":\"a.bin\",\"kind\":\"file\",\
+             \"presence\":\"only_after\",\"before\":0,\"after\":4194304,\
+             \"change\":4194304,\"omitted\":0,\"children\":[]},\
+             {\"name\":null,\"kind\":\"small_files\",\"presence\":\"both\",\
+             \"before\":1048576,\"after\":2097152,\"change\":1048576,\"omitted\":0,\
+             \"children\":[]}]},\
+             {\"name\":\"old\\u000a.bin\",\"kind\":\"file\",\
+             \"presence\":\"only_before\",\"before\":3145728,\"after\":0,\
+             \"change\":-3145728,\"omitted\":0,\"children\":[]}]"
+        );
+
+        // The depth hides both entries of the folder.
+        let (changes, omitted) = json_children(&made(), DiffId(0), 1, 1);
+        assert_eq!(omitted, 2);
+        let Json::Array(listed) = changes else {
+            panic!("not a list");
+        };
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].get("omitted"), Some(&2_u32.into()));
+        assert_eq!(listed[0].get("children"), Some(&Json::array([])));
+    }
+
+    #[test]
+    fn json_keeps_names_that_are_not_valid_text() {
+        let entry = DiffEntry {
+            kind: DiffKind::File,
+            presence: Presence::Both,
+            before: 0,
+            after: 1,
+        };
+        assert_eq!(
+            Json::Object(name_fields(&entry, &[0x61, 0xD800])).to_string(),
+            "{\"name\":\"a\u{FFFD}\",\"name_utf16\":[97,55296]}"
+        );
+    }
+
+    #[test]
+    fn json_has_both_sides_and_what_limits_the_comparison() {
+        let snapshot = |taken, estimated, complete| Snapshot {
+            info: SnapshotInfo {
+                taken,
+                estimated,
+                complete,
+            },
+            tree: Tree::new(&names::wide("C:\\")),
+            small: Vec::new(),
+        };
+        let arguments = parse_line(&["a.hawksnap", "b.hawksnap"]).expect("valid");
+        let text = |before: &Snapshot, after: &Snapshot| {
+            let diff = Diff::compare(before, after).expect("same root");
+            Json::Object(json_fields(&arguments, before, after, &diff)).to_string()
+        };
+        let exact = snapshot(10_000_000, false, true);
+        assert_eq!(
+            text(&snapshot(0, true, false), &exact),
+            "{\"old\":\"a.hawksnap\",\"new\":\"b.hawksnap\",\"target\":\"C:\\\\\",\
+             \"before\":{\"allocated\":0,\"taken\":null},\
+             \"after\":{\"allocated\":0,\"taken\":\"1601-01-01T00:00:01Z\"},\
+             \"change\":0,\"mixed_accuracy\":true,\"estimated\":true,\"incomplete\":true,\
+             \"small_file_limit\":1048576,\"omitted\":0,\"changes\":[]}"
+        );
+        let quiet = text(&exact, &exact);
+        assert!(
+            quiet.contains("\"mixed_accuracy\":false,\"estimated\":false,\"incomplete\":false"),
+            "{quiet}"
+        );
     }
 
     #[test]
