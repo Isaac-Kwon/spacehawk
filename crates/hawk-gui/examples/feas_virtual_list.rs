@@ -6,7 +6,7 @@
 //!
 //! Exit codes: 0 = PASS, 1 = FAIL, 2 = usage error, 3 = SKIP.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -41,7 +41,8 @@ const NOTES: [(&str, &str); 5] = [
     (
         "note_keys",
         "VirtualSource creates rows lazily but calls the key closure for every index at mount \
-         and whenever key_revision or len changes (O(n) time and memory)",
+         and whenever key_revision or len changes (O(n) time and memory), and compares all \
+         keys on every re-render of the owning component",
     ),
     (
         "note_focus",
@@ -211,9 +212,13 @@ impl VirtualList {
         self.enter(step);
         let target = self.target_index(step);
         let tolerance = self.config.tolerance();
-        WATCH_HITS.store(0, Ordering::SeqCst);
-        WATCH_LOW.store(target.saturating_sub(tolerance), Ordering::SeqCst);
+        let low = target.saturating_sub(tolerance);
+        WATCH_LOW.store(low, Ordering::SeqCst);
         WATCH_HIGH.store(target.saturating_add(tolerance), Ordering::SeqCst);
+        // Rows that are already realized are not built again, so with a small `--rows` the
+        // target can be on screen without ever producing a new hit.
+        let already_built = MAX_INDEX.load(Ordering::SeqCst) >= low;
+        WATCH_HITS.store(usize::from(already_built), Ordering::SeqCst);
         self.scroll_to(step, context);
     }
 
@@ -339,7 +344,7 @@ impl Component for VirtualList {
 
     fn view(&self, _input: &(), context: &mut ViewContext<Self>) -> View {
         context.window_title("spacehawk feasibility: virtual list");
-        context.window_visuals(WindowVisuals::new().client_size(640.0, 800.0));
+        context.window_visuals(WindowVisuals::new().client_size(640.0, 600.0));
         let rows = self.config.rows;
         Grid::new()
             .rows([GridLength::Auto, GridLength::STAR])
@@ -471,7 +476,7 @@ fn finish(config: &Config, forced: Option<(i32, String)>) -> i32 {
     code
 }
 
-fn parse_number<T: std::str::FromStr>(flag: &str, value: &OsString) -> Result<T, String> {
+fn parse_number<T: std::str::FromStr>(flag: &str, value: &OsStr) -> Result<T, String> {
     value
         .to_str()
         .and_then(|text| text.parse().ok())
