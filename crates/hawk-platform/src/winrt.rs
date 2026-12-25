@@ -1,0 +1,163 @@
+//! Thin safe wrappers over WinRT storage APIs.
+//!
+//! Every function here is **blocking**: it calls `.join()` on a WinRT asynchronous
+//! operation and must never run on the UI thread.
+//!
+//! Paths must be absolute; a `\\?\` prefix is removed before the call. On platforms
+//! other than Windows every function returns [`PlatformError::Unsupported`].
+
+use std::path::Path;
+
+use crate::error::PlatformError;
+
+/// Deletes a file with `StorageDeleteOption::Default`, which means "to the Recycle Bin
+/// when the volume has one". **Blocking.**
+///
+/// Warning: where no Recycle Bin exists (for example many removable and network drives),
+/// Windows deletes the file **permanently and silently**. Milestone M5 must detect that
+/// case *before* calling this function (KICKOFF rule 2).
+pub fn recycle_file(path: &Path) -> Result<(), PlatformError> {
+    imp::recycle_file(path)
+}
+
+/// The `System.FileAllocationSize` property of a file, in bytes. **Blocking.**
+pub fn file_allocation_size(path: &Path) -> Result<u64, PlatformError> {
+    imp::file_allocation_size(path)
+}
+
+/// `(capacity, free)` in bytes of the volume holding the folder `root` (such as `C:\`),
+/// from `System.Capacity` and `System.FreeSpace`. **Blocking.**
+pub fn volume_space(root: &Path) -> Result<(u64, u64), PlatformError> {
+    imp::volume_space(root)
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::path::Path;
+
+    use windows::Foundation::Collections::{IIterable, IMap};
+    use windows::Foundation::{IPropertyValue, PropertyType};
+    use windows::Storage::FileProperties::StorageItemContentProperties;
+    use windows::Storage::{StorageDeleteOption, StorageFile, StorageFolder};
+    use windows::core::{HSTRING, IInspectable, Interface};
+
+    use crate::error::PlatformError;
+    use crate::path::plain_path;
+
+    fn failed(error: windows::core::Error) -> PlatformError {
+        PlatformError::WinRt {
+            code: error.code().0,
+            message: error.message(),
+        }
+    }
+
+    fn winrt_path(path: &Path) -> Result<HSTRING, PlatformError> {
+        let plain = plain_path(path);
+        if !plain.is_absolute() {
+            return Err(PlatformError::InvalidInput(format!(
+                "path is not absolute: {}",
+                plain.display()
+            )));
+        }
+        Ok(HSTRING::from(plain.as_path()))
+    }
+
+    fn file(path: &Path) -> Result<StorageFile, PlatformError> {
+        StorageFile::GetFileFromPathAsync(&winrt_path(path)?)
+            .map_err(failed)?
+            .join()
+            .map_err(failed)
+    }
+
+    pub fn recycle_file(path: &Path) -> Result<(), PlatformError> {
+        file(path)?
+            .DeleteAsync(StorageDeleteOption::Default)
+            .map_err(failed)?
+            .join()
+            .map_err(failed)
+    }
+
+    pub fn file_allocation_size(path: &Path) -> Result<u64, PlatformError> {
+        let properties = file(path)?.Properties().map_err(failed)?;
+        let [size] = retrieve(&properties, ["System.FileAllocationSize"])?;
+        Ok(size)
+    }
+
+    pub fn volume_space(root: &Path) -> Result<(u64, u64), PlatformError> {
+        let folder = StorageFolder::GetFolderFromPathAsync(&winrt_path(root)?)
+            .map_err(failed)?
+            .join()
+            .map_err(failed)?;
+        let properties = folder.Properties().map_err(failed)?;
+        let [capacity, free] = retrieve(&properties, ["System.Capacity", "System.FreeSpace"])?;
+        Ok((capacity, free))
+    }
+
+    /// Retrieves numeric properties by name, in the order asked for.
+    fn retrieve<const N: usize>(
+        properties: &StorageItemContentProperties,
+        names: [&str; N],
+    ) -> Result<[u64; N], PlatformError> {
+        let wanted: Vec<HSTRING> = names.iter().map(|&name| HSTRING::from(name)).collect();
+        let wanted = IIterable::<HSTRING>::from(wanted);
+        let map = properties
+            .RetrievePropertiesAsync(&wanted)
+            .map_err(failed)?
+            .join()
+            .map_err(failed)?;
+        let mut values = [0; N];
+        for (value, name) in values.iter_mut().zip(names) {
+            *value = lookup_u64(&map, name)?;
+        }
+        Ok(values)
+    }
+
+    fn lookup_u64(map: &IMap<HSTRING, IInspectable>, name: &str) -> Result<u64, PlatformError> {
+        let key = HSTRING::from(name);
+        if !map.HasKey(&key).map_err(failed)? {
+            return Err(PlatformError::Malformed(format!(
+                "property {name} was not returned"
+            )));
+        }
+        // A property without a value comes back as a null object, reported as an error.
+        let boxed = map.Lookup(&key).map_err(|error| {
+            PlatformError::Malformed(format!("property {name} has no value: {error:?}"))
+        })?;
+        let value: IPropertyValue = boxed.cast().map_err(|_| {
+            let class = boxed
+                .GetRuntimeClassName()
+                .map(|class| class.to_string_lossy())
+                .unwrap_or_default();
+            PlatformError::Malformed(format!(
+                "property {name} is not a simple value (runtime class '{class}')"
+            ))
+        })?;
+        match value.Type().map_err(failed)? {
+            PropertyType::UInt64 => value.GetUInt64().map_err(failed),
+            PropertyType::UInt32 => value.GetUInt32().map(u64::from).map_err(failed),
+            other => Err(PlatformError::Malformed(format!(
+                "property {name} has unexpected type PropertyType({})",
+                other.0
+            ))),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::path::Path;
+
+    use crate::error::PlatformError;
+
+    pub fn recycle_file(_path: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
+    pub fn file_allocation_size(_path: &Path) -> Result<u64, PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+
+    pub fn volume_space(_root: &Path) -> Result<(u64, u64), PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+}

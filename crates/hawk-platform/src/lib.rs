@@ -1,1 +1,20 @@
 #![forbid(unsafe_code)]
+
+//! Everything in spacehawk that talks to the operating system beyond the portable
+//! standard library: raw volume reads, safe WinRT calls, reading the Recycle Bin index
+//! and launching external programs.
+//!
+//! This is the only crate that may use the `windows` crate, `std::process::Command` or
+//! open raw volumes. Every public function exists on every platform; Windows-only ones
+//! return [`PlatformError::Unsupported`] elsewhere.
+
+pub mod drive;
+pub mod error;
+pub mod launch;
+pub mod path;
+pub mod recycle_bin;
+pub mod volume;
+pub mod winrt;
+
+pub use drive::DriveLetter;
+pub use error::PlatformError;

@@ -1,0 +1,278 @@
+//! Read-only inspection of the Recycle Bin of a volume.
+//!
+//! For every recycled item, `<drive>:\$Recycle.Bin\<SID>\` holds an index file `$I<name>`
+//! (original path, size, deletion time) and the item itself as `$R<name>`.
+//!
+//! Index layout, little endian: `u64` version, `u64` original size, `u64` deletion time
+//! (`FILETIME`), then for version 1 a fixed 520-byte UTF-16 path, or for version 2 a `u32`
+//! count of UTF-16 code units (including the terminating zero) followed by the path.
+
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use crate::drive::DriveLetter;
+use crate::error::PlatformError;
+
+/// Size of the path field of a version 1 record.
+const V1_PATH_BYTES: usize = 520;
+/// The longest Windows path, in UTF-16 code units including the terminating zero.
+const MAX_PATH_UNITS: usize = 32_768;
+/// Upper bound on the bytes read from one index file.
+const MAX_INDEX_BYTES: u64 = 28 + 2 * MAX_PATH_UNITS as u64;
+
+/// The contents of one `$I` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexRecord {
+    pub version: u64,
+    pub original_size: u64,
+    /// `FILETIME`: 100 ns intervals since 1601-01-01 UTC.
+    pub deletion_time: u64,
+    /// UTF-16 without the terminating zero; need not be valid Unicode.
+    pub original_path: Vec<u16>,
+}
+
+/// A recycled item found by [`find_entry`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecycledEntry {
+    /// The `$I` file.
+    pub index_path: PathBuf,
+    /// The matching `$R` file. It is derived from the name; check that it exists.
+    pub data_path: PathBuf,
+    pub original_size: u64,
+    /// `FILETIME`: 100 ns intervals since 1601-01-01 UTC.
+    pub deletion_time: u64,
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
+    let field = bytes.get(offset..offset.checked_add(8)?)?;
+    Some(u64::from_le_bytes(field.try_into().ok()?))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let field = bytes.get(offset..offset.checked_add(4)?)?;
+    Some(u32::from_le_bytes(field.try_into().ok()?))
+}
+
+/// Parses the bytes of a `$I` file.
+pub fn parse_index(bytes: &[u8]) -> Result<IndexRecord, PlatformError> {
+    let bad = |what: &str| PlatformError::Malformed(format!("$I record: {what}"));
+    let (Some(version), Some(original_size), Some(deletion_time)) =
+        (read_u64(bytes, 0), read_u64(bytes, 8), read_u64(bytes, 16))
+    else {
+        return Err(bad("shorter than its header"));
+    };
+    let path_bytes = match version {
+        1 => bytes
+            .get(24..24 + V1_PATH_BYTES)
+            .ok_or_else(|| bad("truncated path"))?,
+        2 => {
+            let units = read_u32(bytes, 24)
+                .and_then(|units| usize::try_from(units).ok())
+                .ok_or_else(|| bad("missing path length"))?;
+            if units > MAX_PATH_UNITS {
+                return Err(bad("path length out of range"));
+            }
+            units
+                .checked_mul(2)
+                .and_then(|len| len.checked_add(28))
+                .and_then(|end| bytes.get(28..end))
+                .ok_or_else(|| bad("truncated path"))?
+        }
+        _ => return Err(bad("unknown version")),
+    };
+    let original_path: Vec<u16> = path_bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    if original_path.is_empty() {
+        return Err(bad("empty path"));
+    }
+    Ok(IndexRecord {
+        version,
+        original_size,
+        deletion_time,
+        original_path,
+    })
+}
+
+#[cfg(windows)]
+fn wide(path: &Path) -> Vec<u16> {
+    std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()).collect()
+}
+
+#[cfg(not(windows))]
+fn wide(path: &Path) -> Vec<u16> {
+    path.to_string_lossy().encode_utf16().collect()
+}
+
+/// Upper-cases one code unit where that stays one code unit. This approximates the
+/// volume's own case table, which is enough to match a path that Windows recorded.
+fn fold(unit: u16) -> u16 {
+    let Some(ch) = char::from_u32(u32::from(unit)) else {
+        return unit;
+    };
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => u16::try_from(u32::from(one)).unwrap_or(unit),
+        _ => unit,
+    }
+}
+
+fn same_path(left: &[u16], right: &[u16]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(&a, &b)| fold(a) == fold(b))
+}
+
+fn read_index(path: &Path) -> Result<IndexRecord, PlatformError> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_INDEX_BYTES)
+        .read_to_end(&mut bytes)?;
+    parse_index(&bytes)
+}
+
+/// Looks in the Recycle Bin of `drive` for the item whose original path is
+/// `original_path` (absolute, without `\\?\`), ignoring case. If there are several, the
+/// most recently deleted one is returned. Directories of other users that cannot be read
+/// are skipped silently.
+pub fn find_entry(
+    drive: DriveLetter,
+    original_path: &Path,
+) -> Result<Option<RecycledEntry>, PlatformError> {
+    if cfg!(windows) {
+        find_entry_in(&drive.root().join("$Recycle.Bin"), original_path)
+    } else {
+        Err(PlatformError::Unsupported)
+    }
+}
+
+/// [`find_entry`] for an explicit `$Recycle.Bin` directory.
+pub fn find_entry_in(
+    bin: &Path,
+    original_path: &Path,
+) -> Result<Option<RecycledEntry>, PlatformError> {
+    let wanted = wide(original_path);
+    let users = match fs::read_dir(bin) {
+        Ok(users) => users,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut newest: Option<RecycledEntry> = None;
+    for user in users.flatten() {
+        let Ok(items) = fs::read_dir(user.path()) else {
+            continue;
+        };
+        for item in items.flatten() {
+            let name = item.file_name();
+            let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix("$I")) else {
+                continue;
+            };
+            // Unreadable or damaged index files belong to other items; skip them.
+            let Ok(record) = read_index(&item.path()) else {
+                continue;
+            };
+            if !same_path(&record.original_path, &wanted) {
+                continue;
+            }
+            if newest
+                .as_ref()
+                .is_none_or(|best| record.deletion_time >= best.deletion_time)
+            {
+                newest = Some(RecycledEntry {
+                    index_path: item.path(),
+                    data_path: item.path().with_file_name(format!("$R{suffix}")),
+                    original_size: record.original_size,
+                    deletion_time: record.deletion_time,
+                });
+            }
+        }
+    }
+    Ok(newest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(version: u64, size: u64, time: u64) -> Vec<u8> {
+        [version, size, time]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect()
+    }
+
+    fn utf16_bytes(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    fn v2(path: &str, size: u64, time: u64) -> Vec<u8> {
+        let mut bytes = header(2, size, time);
+        let units = u32::try_from(path.encode_utf16().count() + 1).expect("short path");
+        bytes.extend(units.to_le_bytes());
+        bytes.extend(utf16_bytes(path));
+        bytes.extend([0, 0]);
+        bytes
+    }
+
+    fn v1(path: &str) -> Vec<u8> {
+        let mut bytes = header(1, 7, 9);
+        bytes.extend(utf16_bytes(path));
+        bytes.resize(24 + V1_PATH_BYTES, 0);
+        bytes
+    }
+
+    #[test]
+    fn parses_both_versions() {
+        let path = "C:\\Temp\\\u{d55c}\u{ae00}.txt";
+        let expected: Vec<u16> = path.encode_utf16().collect();
+        let record = parse_index(&v2(path, 42, 99)).expect("version 2");
+        assert_eq!((record.version, record.original_size), (2, 42));
+        assert_eq!(record.deletion_time, 99);
+        assert_eq!(record.original_path, expected);
+        let record = parse_index(&v1(path)).expect("version 1");
+        assert_eq!((record.version, record.original_size), (1, 7));
+        assert_eq!(record.original_path, expected);
+    }
+
+    #[test]
+    fn rejects_every_truncation() {
+        for full in [v1(r"C:\a"), v2(r"C:\a", 1, 2)] {
+            for len in 0..full.len() {
+                let cut = full.get(..len).expect("in range");
+                assert!(parse_index(cut).is_err(), "length {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(parse_index(&[0xFF; 600]).is_err());
+        assert!(parse_index(&[0; 600]).is_err());
+        let mut huge = header(2, 0, 0);
+        huge.extend(u32::MAX.to_le_bytes());
+        assert!(parse_index(&huge).is_err());
+        assert!(parse_index(&v2("", 0, 0)).is_err());
+    }
+
+    #[test]
+    fn finds_the_newest_matching_entry() {
+        let bin = std::env::temp_dir().join(format!("spacehawk-bin-test-{}", std::process::id()));
+        let user = bin.join("S-1-5-21-1");
+        fs::create_dir_all(&user).expect("create bin");
+        fs::write(user.join("$Iold.txt"), v2(r"C:\Temp\x.txt", 1, 10)).expect("old");
+        fs::write(user.join("$Inew.txt"), v2(r"C:\Temp\x.txt", 2, 20)).expect("new");
+        fs::write(user.join("$Iother.txt"), v2(r"C:\Temp\y.txt", 3, 30)).expect("other");
+        fs::write(user.join("$Ibad.txt"), [1, 2, 3]).expect("bad");
+        let found = find_entry_in(&bin, Path::new(r"c:\temp\X.TXT"));
+        let missing = find_entry_in(&bin, Path::new(r"C:\Temp\z.txt"));
+        fs::remove_dir_all(&bin).expect("remove bin");
+        let found = found.expect("search").expect("entry");
+        assert_eq!(found.original_size, 2);
+        assert_eq!(found.index_path, user.join("$Inew.txt"));
+        assert_eq!(found.data_path, user.join("$Rnew.txt"));
+        assert_eq!(missing.expect("search"), None);
+    }
+}
