@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use hawk_platform::DriveLetter;
 
-use crate::{builds_cmd, diff_cmd, empty_cmd, find_cmd, old_cmd, snapshot_cmd, types_cmd};
+use crate::{
+    builds_cmd, diff_cmd, drives_cmd, empty_cmd, find_cmd, old_cmd, snapshot_cmd, tree_cmd,
+    types_cmd,
+};
 
 pub const USAGE: &str = "\
 usage:
@@ -151,6 +154,8 @@ pub enum Command {
     },
     Old(old_cmd::Args),
     Find(find_cmd::Args),
+    Drives,
+    Tree(tree_cmd::Args),
     Types(types_cmd::Args),
     Builds(builds_cmd::Args),
     Empty(empty_cmd::Args),
@@ -176,8 +181,8 @@ struct Options {
 }
 
 /// Commands that take `--json`. `export` has an option of the same name with another meaning.
-const JSON_COMMANDS: [&str; 9] = [
-    "scan", "find", "types", "info", "old", "builds", "empty", "hints", "diff",
+const JSON_COMMANDS: [&str; 11] = [
+    "scan", "find", "types", "info", "old", "builds", "empty", "hints", "diff", "drives", "tree",
 ];
 
 /// Takes one `--json` out of the arguments of a command that can print JSON. Everywhere else
@@ -210,6 +215,8 @@ pub fn parse(arguments: &[OsString]) -> Result<Command, String> {
         [name, rest @ ..] if name == "info" => info(rest),
         [name, rest @ ..] if name == "old" => old_cmd::parse(rest).map(Command::Old),
         [name, rest @ ..] if name == "find" => find_cmd::parse(rest).map(Command::Find),
+        [name, rest @ ..] if name == "drives" => drives_cmd::parse(rest).map(|()| Command::Drives),
+        [name, rest @ ..] if name == "tree" => tree_cmd::parse(rest).map(Command::Tree),
         [name, rest @ ..] if name == "types" => types_cmd::parse(rest).map(Command::Types),
         [name, rest @ ..] if name == "builds" => builds_cmd::parse(rest).map(Command::Builds),
         [name, rest @ ..] if name == "empty" => empty_cmd::parse(rest).map(Command::Empty),
@@ -493,6 +500,40 @@ where
         })
 }
 
+/// A size in bytes: a whole number with an optional unit such as `K`, `KB` or `KiB` in any
+/// letter case. All units are multiples of 1024.
+pub(crate) fn size<'a>(
+    rest: &mut impl Iterator<Item = &'a OsString>,
+    option: &str,
+) -> Result<u64, String> {
+    let text = rest
+        .next()
+        .ok_or_else(|| format!("{option} needs a value"))?;
+    text.to_str().and_then(parse_size).ok_or_else(|| {
+        format!(
+            "{option} needs a size such as 4096, 500K or 10MB: {}",
+            text.display()
+        )
+    })
+}
+
+fn parse_size(text: &str) -> Option<u64> {
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit: u64 = match text.strip_prefix(digits)?.to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kb" | "kib" => 1 << 10,
+        "m" | "mb" | "mib" => 1 << 20,
+        "g" | "gb" | "gib" => 1 << 30,
+        "t" | "tb" | "tib" => 1 << 40,
+        _ => return None,
+    };
+    // `parse` alone would also take a plus sign.
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(unit)
+}
+
 pub(crate) fn value<'a>(
     rest: &mut impl Iterator<Item = &'a OsString>,
     option: &str,
@@ -520,11 +561,47 @@ mod tests {
         };
         assert_eq!(take(&["scan", "d", "--json"]), (true, true));
         assert_eq!(take(&["find", "--json", "d", "x"]), (true, true));
+        assert_eq!(take(&["drives", "--json"]), (true, true));
+        assert_eq!(take(&["drives", "C:"]), (false, false));
+        assert_eq!(take(&["tree", "d", "--json"]), (true, true));
         assert_eq!(take(&["scan", "d"]), (false, true));
         assert_eq!(take(&["scan", "d", "--json", "--json"]), (true, false));
         assert_eq!(take(&["compare", "C:", "--json"]), (false, false));
         assert_eq!(take(&["export", "d", "--json", "f"]), (false, true));
         assert_eq!(take(&[]), (false, false));
+    }
+
+    #[test]
+    fn parses_sizes() {
+        for (text, bytes) in [
+            ("0", 0),
+            ("4096", 4096),
+            ("7b", 7),
+            ("1K", 1 << 10),
+            ("2kB", 2 << 10),
+            ("3KiB", 3 << 10),
+            ("10m", 10 << 20),
+            ("1GB", 1 << 30),
+            ("16777215TIB", 16_777_215 << 40),
+            ("18446744073709551615", u64::MAX),
+        ] {
+            assert_eq!(parse_size(text), Some(bytes), "{text}");
+        }
+        for text in [
+            "",
+            "K",
+            "-1",
+            "+1",
+            "1.5G",
+            "1 K",
+            "1KK",
+            "1P",
+            "K1",
+            "16777216T",
+            "18446744073709551616",
+        ] {
+            assert_eq!(parse_size(text), None, "{text}");
+        }
     }
 
     #[test]

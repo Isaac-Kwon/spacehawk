@@ -96,6 +96,15 @@ pub fn human_bytes(bytes: u64) -> String {
     hawk_model::format::human_bytes(bytes)
 }
 
+/// `part` of `whole` in percent, one decimal place; `-` if `whole` is 0.
+pub fn percent(part: u64, whole: u64) -> String {
+    if whole == 0 {
+        return "-".to_string();
+    }
+    // Precision loss does not matter for one decimal place.
+    format!("{:.1}%", 100.0 * part as f64 / whole as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +129,13 @@ mod tests {
         assert_eq!(Verdict::Fail(String::new()).exit_code(), 1);
         assert_eq!(skip.line(), "RESULT: SKIP why");
         assert_eq!(Verdict::Pass.line(), "RESULT: PASS");
+    }
+
+    #[test]
+    fn formats_percentages() {
+        assert_eq!(percent(1, 3), "33.3%");
+        assert_eq!(percent(u64::MAX, u64::MAX), "100.0%");
+        assert_eq!(percent(0, 0), "-");
     }
 
     #[test]

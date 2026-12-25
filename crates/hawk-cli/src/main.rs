@@ -9,6 +9,7 @@ mod builds_cmd;
 mod check_sizes;
 mod compare;
 mod diff_cmd;
+mod drives_cmd;
 mod empty_cmd;
 mod export_cmd;
 mod feasibility;
@@ -21,6 +22,7 @@ mod reconcile_cmd;
 mod report;
 mod scan_cmd;
 mod snapshot_cmd;
+mod tree_cmd;
 mod types_cmd;
 
 use std::ffi::OsString;
@@ -56,6 +58,8 @@ fn main() -> ExitCode {
         Ok(Command::Find(arguments)) => find_cmd::run(&arguments, json),
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments, json),
         Ok(Command::Empty(arguments)) => empty_cmd::run(&arguments, json),
+        Ok(Command::Drives) => drives_cmd::run(json),
+        Ok(Command::Tree(arguments)) => tree_cmd::run(&arguments, json),
         Ok(Command::Types(arguments)) => types_cmd::run(&arguments, json),
         Ok(Command::Snapshot(arguments)) => snapshot_cmd::run(&arguments),
         Ok(Command::Diff(arguments)) => diff_cmd::run(&arguments, json),
