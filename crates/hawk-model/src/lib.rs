@@ -19,6 +19,7 @@ mod ext;
 mod filter;
 pub mod format;
 pub mod hints;
+pub mod json;
 pub mod names;
 pub mod search;
 pub mod snapshot;

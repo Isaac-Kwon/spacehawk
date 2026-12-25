@@ -20,6 +20,7 @@
 use std::io::{self, BufWriter, Write};
 
 use crate::format::filetime_iso8601;
+use crate::json::write_text as json_text;
 use crate::names::{decode_wtf8, lossy_wtf8};
 use crate::{Filter, NodeFlags, NodeId, NodeKind, Tree};
 
@@ -327,25 +328,6 @@ fn csv_text(out: &mut impl Write, text: &str) -> io::Result<()> {
         out.write_all(b"\"")?;
     }
     Ok(())
-}
-
-/// Writes a JSON string with its quotes.
-fn json_text(out: &mut impl Write, text: &str) -> io::Result<()> {
-    out.write_all(b"\"")?;
-    let must_escape = |c: char| c < ' ' || c == '"' || c == '\\' || c == '\u{7F}';
-    for part in text.split_inclusive(must_escape) {
-        let (plain, special) = match part.char_indices().next_back() {
-            Some((at, c)) if must_escape(c) => (part.get(..at).unwrap_or_default(), Some(c)),
-            _ => (part, None),
-        };
-        out.write_all(plain.as_bytes())?;
-        match special {
-            Some(c @ ('"' | '\\')) => write!(out, "\\{c}")?,
-            Some(c) => write!(out, "\\u{:04x}", u32::from(c))?,
-            None => {}
-        }
-    }
-    out.write_all(b"\"")
 }
 
 #[cfg(test)]
