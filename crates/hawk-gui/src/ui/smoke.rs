@@ -31,6 +31,7 @@ use super::search::SearchMessage;
 use crate::app::basket::BasketAction;
 use crate::app::changes::{ChangesAction, ChangesEffect};
 use crate::app::cleanup::{CleanupAction, CleanupView};
+use crate::app::details::{DetailsAction, sheet};
 use crate::app::i18n::{self, Lang};
 use crate::app::input::ScanTarget;
 use crate::app::rows::{Key, SortKey};
@@ -249,11 +250,13 @@ enum Step {
     Settings,
     ConfirmRecycle,
     ConfirmPermanent,
+    DetailsFolder,
+    DetailsFile,
     DeleteIsRefused,
 }
 
 /// The steps with the language they are shown in and their names in the report.
-const STEPS: [(Step, Lang, &str); 60] = [
+const STEPS: [(Step, Lang, &str); 64] = [
     (Step::Scan, Lang::En, "scan"),
     (Step::Expand, Lang::En, "expand"),
     (Step::Keys, Lang::En, "keys"),
@@ -293,6 +296,8 @@ const STEPS: [(Step, Lang, &str); 60] = [
     (Step::Settings, Lang::En, "settings"),
     (Step::ConfirmRecycle, Lang::En, "confirm_recycle"),
     (Step::ConfirmPermanent, Lang::En, "confirm_permanent"),
+    (Step::DetailsFolder, Lang::En, "details_folder"),
+    (Step::DetailsFile, Lang::En, "details_file"),
     (Step::LargeFiles, Lang::Ko, "korean_large_files"),
     (Step::LocalDates, Lang::Ko, "korean_local_dates"),
     (Step::Search, Lang::Ko, "korean_search"),
@@ -313,6 +318,8 @@ const STEPS: [(Step, Lang, &str); 60] = [
     (Step::Settings, Lang::Ko, "korean_settings"),
     (Step::ConfirmRecycle, Lang::Ko, "korean_confirm_recycle"),
     (Step::ConfirmPermanent, Lang::Ko, "korean_confirm_permanent"),
+    (Step::DetailsFolder, Lang::Ko, "korean_details_folder"),
+    (Step::DetailsFile, Lang::Ko, "korean_details_file"),
     (Step::DeleteIsRefused, Lang::En, "delete_is_refused"),
 ];
 
@@ -372,6 +379,7 @@ impl Smoke {
                 | Effect::FindHints { .. }
                 | Effect::Cleanup(_)
                 | Effect::Search(_)
+                | Effect::Details(_)
                 | Effect::Changes(ChangesEffect::List { .. } | ChangesEffect::Compare { .. })
         ) || (self.may_plan && matches!(effect, Effect::PlanDelete { .. }));
         if !reads_only {
@@ -622,6 +630,19 @@ impl Smoke {
                 self.may_plan = true;
                 vec![Action::RequestDelete(How::Permanent)]
             }
+            Step::DetailsFolder | Step::DetailsFile => {
+                self.subject = if step == Step::DetailsFolder {
+                    largest_folder(state, NodeId(0))
+                } else {
+                    state.large_files.first().copied()
+                };
+                self.subject.map_or_else(Vec::new, |id| {
+                    vec![
+                        Action::Select(id, Origin::Elsewhere),
+                        Action::Details(DetailsAction::Open),
+                    ]
+                })
+            }
             Step::DeleteIsRefused => vec![
                 Action::RequestDelete(How::Recycle),
                 Action::RequestDelete(How::Permanent),
@@ -658,7 +679,12 @@ impl Smoke {
                 Action::HighlightExtension(None),
             ],
             Step::Dark => vec![Action::SetTheme(Theme::System)],
-            Step::ChooseTarget | Step::Settings | Step::ConfirmRecycle | Step::ConfirmPermanent => {
+            Step::ChooseTarget
+            | Step::Settings
+            | Step::ConfirmRecycle
+            | Step::ConfirmPermanent
+            | Step::DetailsFolder
+            | Step::DetailsFile => {
                 vec![Action::CloseDialog]
             }
             _ => Vec::new(),
@@ -928,6 +954,7 @@ impl Smoke {
                     _ => None,
                 }
             }
+            Step::DetailsFolder | Step::DetailsFile => self.details_shown(state),
             Step::DeleteIsRefused => {
                 if state.dialog.is_some() || state.deleting.is_some() {
                     return Some(Err("a deletion got further than its request".to_string()));
@@ -950,6 +977,32 @@ impl Smoke {
             _ if name.is_empty() => "x".to_string(),
             _ => format!("\"{name}\""),
         }
+    }
+
+    /// Whether the dialog shows the entry of the step, and what is in it if it is a folder.
+    fn details_shown(&self, state: &AppState) -> Option<Result<String, String>> {
+        let Some(id) = self.subject else {
+            return Some(Ok("nothing to describe".to_string()));
+        };
+        let Some(Dialog::Details(details)) = &state.dialog else {
+            return None;
+        };
+        if details.id != id || details.searching {
+            return None;
+        }
+        let tree = state.tree.as_ref()?;
+        let sheet = sheet(state, details);
+        let has_files = tree.file_count(id) > 0;
+        if has_files != !sheet.largest.is_empty() || has_files != !sheet.extensions.is_empty() {
+            return Some(Err("the lists do not fit the entry".to_string()));
+        }
+        Some(Ok(format!(
+            "{} facts, {} notes, {} files, {} extensions",
+            sheet.rows.len(),
+            sheet.notes.len(),
+            sheet.largest.len(),
+            sheet.extensions.len()
+        )))
     }
 
     fn no_click(&self) -> Option<Result<String, String>> {

@@ -23,6 +23,7 @@ use super::smoke::{self, Smoke, Verdict};
 use super::split::{DragStep, Edge, Split, splitter};
 use super::treemap::TreemapEvent;
 use super::types::{TypesMessage, TypesSource};
+use crate::app::details::DetailsAction;
 use crate::app::i18n::{Lang, Text, t};
 use crate::app::settings::{self, Settings, Theme, WindowBounds};
 use crate::app::state::{Action, AppState, Dialog, Effect, FilterField, Origin, SimpleDialog};
@@ -191,6 +192,7 @@ impl Root {
         let action = match key {
             ListKey::GoUp => Action::GoUp,
             ListKey::CopyPath => Action::CopyPath,
+            ListKey::Details => Action::Details(DetailsAction::Open),
             ListKey::Recycle => Action::RequestDelete(How::Recycle),
             ListKey::Move(_) | ListKey::Activate => return,
         };

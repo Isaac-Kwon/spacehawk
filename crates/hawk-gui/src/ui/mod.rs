@@ -6,6 +6,7 @@ mod blocks;
 mod changes;
 mod chrome;
 mod cleanup;
+mod details;
 mod dialogs;
 mod empty;
 mod keys;

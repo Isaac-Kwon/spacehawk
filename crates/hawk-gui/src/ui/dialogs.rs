@@ -5,6 +5,7 @@ use hawk_actions::Plan;
 use hawk_platform::DriveLetter;
 use windows_reactor::*;
 
+use super::details;
 use super::root::{Message, Root, Ui};
 use crate::app::i18n::{self, Lang, Text, fill, t};
 use crate::app::input::ScanTarget;
@@ -28,6 +29,8 @@ pub(crate) enum DialogKind {
     DeleteResults,
     Export,
     SkippedFolders,
+    /// With a number that is new each time the dialog is opened.
+    Details(u64),
     Settings,
 }
 
@@ -41,6 +44,7 @@ impl DialogKind {
             Dialog::DeleteResults(_) => Self::DeleteResults,
             Dialog::Export { .. } => Self::Export,
             Dialog::SkippedFolders => Self::SkippedFolders,
+            Dialog::Details(details) => Self::Details(details.number),
             Dialog::Settings => Self::Settings,
         }
     }
@@ -109,6 +113,10 @@ pub(crate) fn dialog(state: &AppState, ui: &Ui, context: &ViewContext<Root>) -> 
             }
         }
         Dialog::SkippedFolders => skipped(state),
+        Dialog::Details(entry) => {
+            let content = details::content(state, entry, ui);
+            Face::new(Text::Details, Text::Close, content)
+        }
         Dialog::Settings => settings(state, context),
     };
     let kind = DialogKind::of(open);

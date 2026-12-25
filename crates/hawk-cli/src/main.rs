@@ -14,6 +14,7 @@ mod export_cmd;
 mod feasibility;
 mod find_cmd;
 mod hints_cmd;
+mod info_cmd;
 mod old_cmd;
 mod reconcile_cmd;
 mod report;
@@ -48,6 +49,7 @@ fn main() -> ExitCode {
         Ok(Command::Reconcile { drive, report }) => reconcile_cmd::run(drive, report.as_deref()),
         Ok(Command::Export(arguments)) => export_cmd::run(&arguments),
         Ok(Command::Hints { path }) => hints_cmd::run(&path),
+        Ok(Command::Info { path }) => info_cmd::run(&path),
         Ok(Command::Old(arguments)) => old_cmd::run(&arguments),
         Ok(Command::Find(arguments)) => find_cmd::run(&arguments),
         Ok(Command::Builds(arguments)) => builds_cmd::run(&arguments),

@@ -6,6 +6,7 @@ use windows_reactor::*;
 
 use super::root::{Message, Root, Ui};
 use crate::app::basket::BasketAction;
+use crate::app::details::DetailsAction;
 use crate::app::i18n::{Text, fill, t};
 use crate::app::state::{Action, AppState, ExportFormat, FilterField, ScanPhase, SimpleDialog};
 use crate::app::view::{notice_text, selection_text, status_text, usage_summary};
@@ -34,10 +35,11 @@ pub(crate) enum Command {
     TreemapBlocks,
     /// Splits the selected folder in the block view, or merges it again.
     ToggleBlock,
+    Details,
 }
 
 impl Command {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::ShowInExplorer,
         Self::CopyPath,
         Self::OpenTerminal,
@@ -56,6 +58,7 @@ impl Command {
         Self::TreemapColors,
         Self::TreemapBlocks,
         Self::ToggleBlock,
+        Self::Details,
     ];
 
     fn facts(self) -> (&'static str, Text) {
@@ -78,6 +81,7 @@ impl Command {
             Self::TreemapColors => ("treemap-colors", Text::ColorByAge),
             Self::TreemapBlocks => ("treemap-blocks", Text::FolderBlocks),
             Self::ToggleBlock => ("toggle-block", Text::SplitBlock),
+            Self::Details => ("details", Text::Details),
         }
     }
 
@@ -142,6 +146,8 @@ pub(crate) fn entry_menu(state: &AppState, on_entry: bool, context: &ViewContext
             Command::AddToBasket.item(state, on_entry && state.tree.is_some()),
             Command::Recycle.item(state, quiet),
             Command::Permanent.item(state, quiet),
+            MenuItem::separator("line-3"),
+            Command::Details.item(state, on_entry && state.tree.is_some()),
         ],
         context.callback(Message::Menu),
     )
@@ -498,6 +504,7 @@ pub(crate) fn command_action(command: Command, state: &AppState) -> Option<Actio
         Command::ToggleBlock if is_split(state) => Action::MergeBlock(state.selected?),
         Command::ToggleBlock => Action::SplitBlock(state.selected?),
         Command::ZoomIn => Action::ZoomIn(state.selected?),
+        Command::Details => Action::Details(DetailsAction::Open),
     })
 }
 

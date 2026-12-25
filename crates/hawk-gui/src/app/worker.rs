@@ -36,7 +36,7 @@ use super::state::{
     Accuracy, Action, Derived, Effect, ExportFormat, Failure, LARGE_FILE_LIMIT, Latest,
     PartSummary, Receipt, ScanOutput, ScanProgress, SubtreeOutput, VolumeAccess, Work, is_gone,
 };
-use super::{changes, cleanup, search};
+use super::{changes, cleanup, details, search};
 
 /// Time between two reports of the counters.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -282,7 +282,8 @@ fn work_of(effect: &Effect) -> Work {
         Effect::FindLargeFiles { .. }
         | Effect::FindHints { .. }
         | Effect::Cleanup(_)
-        | Effect::Search(_) => Work::Lists,
+        | Effect::Search(_)
+        | Effect::Details(_) => Work::Lists,
         Effect::Changes(_) => Work::Snapshots,
         Effect::PlanDelete { .. } => Work::Plan,
         Effect::Delete { .. } => Work::Delete,
@@ -402,6 +403,7 @@ fn perform<B: Backend>(backend: &B, effect: Effect, emitter: &Emitter) {
         }),
         Effect::Cleanup(effect) => cleanup::perform(effect, &|action| emitter.send(action)),
         Effect::Search(effect) => search::perform(effect, &|action| emitter.send(action)),
+        Effect::Details(effect) => details::perform(effect, &|action| emitter.send(action)),
         Effect::Changes(effect) => changes::perform(effect, &|action| emitter.send(action)),
         Effect::PlanDelete {
             latest,

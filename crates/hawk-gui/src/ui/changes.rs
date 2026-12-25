@@ -427,11 +427,14 @@ impl Root {
     ) {
         let action = match message {
             ChangesMessage::Stored(event) => self.stored_event(event),
-            // Keys only copy: `Del` in a list about the past would be too easy to mistake.
-            // The context menu offers more if the entry still exists.
-            ChangesMessage::Changed(ListEvent::Key(ListKey::CopyPath, _)) => {
+            // Keys only copy and describe: `Del` in a list about the past would be too easy to
+            // mistake. The context menu offers more if the entry still exists.
+            ChangesMessage::Changed(ListEvent::Key(
+                key @ (ListKey::CopyPath | ListKey::Details),
+                _,
+            )) => {
                 if on_entry(&self.state) {
-                    self.key(ListKey::CopyPath, context);
+                    self.key(key, context);
                 }
                 None
             }

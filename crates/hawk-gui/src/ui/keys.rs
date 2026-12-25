@@ -17,6 +17,8 @@ pub(crate) enum ListKey {
     GoUp,
     /// `Ctrl+C`
     CopyPath,
+    /// `Alt+Enter`
+    Details,
     /// `Del`. There is no key for permanent deletion on purpose.
     Recycle,
 }
@@ -24,6 +26,10 @@ pub(crate) enum ListKey {
 impl ListKey {
     pub(crate) fn from_event(info: &KeyEventInfo) -> Option<Self> {
         let with = |modifier| info.modifiers.contains(modifier);
+        // Alt+Gr counts as Ctrl+Alt, so nothing but Alt itself may be down.
+        if info.modifiers == InputModifiers::ALT && info.key == VirtualKey::ENTER {
+            return Some(Self::Details);
+        }
         if with(InputModifiers::ALT) || with(InputModifiers::WINDOWS) {
             return None;
         }
@@ -53,7 +59,10 @@ impl ListKey {
 
     /// Whether the treemap takes this key. The others belong to the buttons above the map.
     pub(crate) fn is_for_map(self) -> bool {
-        matches!(self, Self::GoUp | Self::CopyPath | Self::Recycle)
+        matches!(
+            self,
+            Self::GoUp | Self::CopyPath | Self::Details | Self::Recycle
+        )
     }
 }
 
@@ -86,6 +95,8 @@ pub(crate) fn moved(key: Key, current: Option<usize>, count: usize, page: usize)
 
 #[cfg(test)]
 mod tests {
+    use windows_reactor::PhysicalKeyStatus;
+
     use super::*;
 
     #[test]
@@ -102,5 +113,32 @@ mod tests {
         // The list became shorter than the old position.
         assert_eq!(moved(Key::Down, Some(50), 10, 5), Some(9));
         assert_eq!(moved(Key::Left, Some(1), 3, 5), None);
+    }
+
+    #[test]
+    fn alt_goes_only_with_enter() {
+        let press = |key, modifiers| {
+            ListKey::from_event(&KeyEventInfo {
+                key,
+                original_key: key,
+                status: PhysicalKeyStatus::default(),
+                modifiers,
+            })
+        };
+        let (alt, control) = (InputModifiers::ALT, InputModifiers::CONTROL);
+        assert_eq!(press(VirtualKey::ENTER, alt), Some(ListKey::Details));
+        assert!(ListKey::Details.is_for_map());
+        assert_eq!(
+            press(VirtualKey::ENTER, InputModifiers::NONE),
+            Some(ListKey::Activate)
+        );
+        for other in [control, InputModifiers::SHIFT, InputModifiers::WINDOWS] {
+            let mut both = alt;
+            both |= other;
+            assert_eq!(press(VirtualKey::ENTER, both), None);
+        }
+        for key in [VirtualKey::DELETE, VirtualKey::BACK, VirtualKey::UP] {
+            assert_eq!(press(key, alt), None);
+        }
     }
 }

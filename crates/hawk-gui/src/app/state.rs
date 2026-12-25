@@ -24,6 +24,7 @@ use hawk_scan::{CancelToken, Skipped};
 use super::basket::{Basket, BasketAction};
 use super::changes::{Changes, ChangesAction, ChangesEffect};
 use super::cleanup::{Cleanup, CleanupAction, CleanupEffect};
+use super::details::{Details, DetailsAction, DetailsEffect, DetailsRequests};
 use super::i18n::{Lang, Text};
 use super::input::{DayEdge, ScanTarget, parse_date, parse_size};
 use super::rows::{
@@ -376,6 +377,8 @@ pub(crate) enum Dialog {
     },
     /// Lists the skipped folders.
     SkippedFolders,
+    /// The details of an entry.
+    Details(Details),
     /// The settings.
     Settings,
 }
@@ -573,6 +576,8 @@ pub(crate) enum Action {
     Search(SearchAction),
     /// About kinds of files.
     Types(TypesAction),
+    /// About the details of an entry.
+    Details(DetailsAction),
     /// About snapshots.
     Changes(ChangesAction),
     /// Colours the treemap by age instead of extension.
@@ -822,6 +827,8 @@ pub(crate) enum Effect {
     Cleanup(CleanupEffect),
     /// Searches all files and folders.
     Search(SearchEffect),
+    /// Finds out what is in the folder of the details dialog.
+    Details(DetailsEffect),
     /// Lists, saves or compares snapshots.
     Changes(ChangesEffect),
     /// Collects what a deletion would do, without touching the disk.
@@ -958,6 +965,8 @@ pub(crate) struct AppState {
     pub(crate) cleanup: Cleanup,
     /// The search over all files and folders.
     pub(crate) search: Search,
+    /// The requests of the details dialog.
+    pub(crate) details: DetailsRequests,
     /// Snapshots and what has changed.
     pub(crate) changes: Changes,
     /// Whether the treemap shows ages instead of extensions.
@@ -1029,6 +1038,7 @@ impl AppState {
             basket: Basket::default(),
             cleanup: Cleanup::default(),
             search: Search::default(),
+            details: DetailsRequests::default(),
             changes: Changes::default(),
             tab: Tab::Extensions,
             dialog: None,
@@ -1116,6 +1126,7 @@ impl AppState {
             Action::Cleanup(action) => self.cleanup_action(action),
             Action::Search(action) => self.search_action(action),
             Action::Types(action) => self.types_action(action),
+            Action::Details(action) => self.details_action(action),
             Action::Changes(action) => self.changes_action(action),
             Action::SetTreemapAge(show) => {
                 self.treemap_age = show;
@@ -1614,6 +1625,7 @@ impl AppState {
         self.cleanup_tree_changed();
         self.search_tree_changed();
         self.changes_tree_changed();
+        self.details_tree_changed();
     }
 
     fn cancel_scan(&mut self) -> Vec<Effect> {
@@ -1819,6 +1831,7 @@ impl AppState {
 
         // Before anything below returns: partial trees are searched too.
         let mut effects = self.search_tree_changed();
+        effects.extend(self.details_tree_changed());
         if adopting.filter != self.filter {
             effects.push(self.find_large_files(Arc::clone(&adopting.tree)));
         }
@@ -2272,6 +2285,7 @@ impl AppState {
                 self.cleanup.finding_projects = false;
                 self.cleanup.finding_empty = false;
                 self.search.searching = false;
+                self.details_failed();
                 Text::InternalError
             }
             Work::Plan | Work::Shell => Text::InternalError,

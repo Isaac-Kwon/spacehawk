@@ -11,6 +11,7 @@
 pub mod age;
 pub mod artifacts;
 pub mod category;
+pub mod details;
 pub mod diff;
 pub mod empty;
 pub mod export;
