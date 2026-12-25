@@ -76,54 +76,112 @@ fn signed(field: &[u8]) -> i64 {
     i64::from_le_bytes(value.to_le_bytes())
 }
 
-/// Decodes a run list. Bytes after the terminating zero are ignored.
-pub fn decode_runs(bytes: &[u8]) -> Result<Vec<Run>, RunError> {
-    let mut runs = Vec::new();
-    let mut position = 0usize;
-    let mut previous_lcn = 0u64;
-    let mut total = 0u64;
-    loop {
-        let header = u8_at(bytes, position).ok_or(RunError::Truncated)?;
+/// The runs of a run list, decoded one at a time. After an error it yields nothing more.
+/// Bytes after the terminating zero are ignored.
+#[derive(Debug, Clone)]
+pub struct Runs<'a> {
+    bytes: &'a [u8],
+    position: usize,
+    previous_lcn: u64,
+    total: u64,
+    done: bool,
+}
+
+impl<'a> Runs<'a> {
+    pub fn new(bytes: &'a [u8]) -> Runs<'a> {
+        Runs {
+            bytes,
+            position: 0,
+            previous_lcn: 0,
+            total: 0,
+            done: false,
+        }
+    }
+
+    /// The next `len` bytes.
+    fn take(&mut self, len: usize) -> Result<&'a [u8], RunError> {
+        let field = slice_at(self.bytes, self.position, len).ok_or(RunError::Truncated)?;
+        self.position = self.position.checked_add(len).ok_or(RunError::Truncated)?;
+        Ok(field)
+    }
+
+    fn step(&mut self) -> Result<Option<Run>, RunError> {
+        let header = u8_at(self.bytes, self.position).ok_or(RunError::Truncated)?;
         if header == 0 {
-            return Ok(runs);
+            return Ok(None);
         }
         let length_size = usize::from(header & 0x0F);
         let offset_size = usize::from(header >> 4);
         if length_size == 0 || length_size > 8 || offset_size > 8 {
             return Err(RunError::BadHeader(header));
         }
-        position = position.checked_add(1).ok_or(RunError::Truncated)?;
-        let length = slice_at(bytes, position, length_size).ok_or(RunError::Truncated)?;
-        position = position
-            .checked_add(length_size)
-            .ok_or(RunError::Truncated)?;
-        let offset = slice_at(bytes, position, offset_size).ok_or(RunError::Truncated)?;
-        position = position
-            .checked_add(offset_size)
-            .ok_or(RunError::Truncated)?;
+        self.take(1)?;
+        let length = self.take(length_size)?;
+        let offset = self.take(offset_size)?;
 
         let clusters = unsigned(length);
         if clusters == 0 {
             return Err(RunError::ZeroLength);
         }
-        total = total
+        self.total = self
+            .total
             .checked_add(clusters)
             .filter(|&total| total <= MAX_CLUSTERS)
             .ok_or(RunError::TooLong)?;
         let lcn = if offset.is_empty() {
             None
         } else {
-            previous_lcn = previous_lcn
+            self.previous_lcn = self
+                .previous_lcn
                 .checked_add_signed(signed(offset))
                 .filter(|&lcn| lcn <= MAX_CLUSTERS)
                 .ok_or(RunError::LcnOutOfRange)?;
-            Some(previous_lcn)
+            Some(self.previous_lcn)
         };
+        Ok(Some(Run { lcn, clusters }))
+    }
+}
+
+impl Iterator for Runs<'_> {
+    type Item = Result<Run, RunError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let item = self.step().transpose();
+        self.done = !matches!(item, Some(Ok(_)));
+        item
+    }
+}
+
+/// Decodes a whole run list.
+pub fn decode_runs(bytes: &[u8]) -> Result<Vec<Run>, RunError> {
+    let mut runs = Vec::new();
+    for run in Runs::new(bytes) {
+        let run = run?;
         if runs.len() >= MAX_RUNS {
             return Err(RunError::TooManyRuns);
         }
-        runs.push(Run { lcn, clusters });
+        runs.push(run);
     }
+    Ok(runs)
+}
+
+/// The clusters a run list occupies on a volume of `total_clusters`, without holes.
+pub fn allocated_clusters(bytes: &[u8], total_clusters: u64) -> Result<u64, RunError> {
+    let mut allocated = 0u64;
+    for run in Runs::new(bytes) {
+        let run = run?;
+        if let Some(lcn) = run.lcn {
+            // Neither sum can overflow: both terms are at most `MAX_CLUSTERS`.
+            if lcn + run.clusters > total_clusters {
+                return Err(RunError::LcnOutOfRange);
+            }
+            allocated += run.clusters;
+        }
+    }
+    Ok(allocated)
 }
 
 #[cfg(test)]
@@ -161,6 +219,18 @@ mod tests {
                 run(0x16F, 1),
             ])
         );
+    }
+
+    #[test]
+    fn counts_allocated_clusters_without_holes() {
+        // 16 clusters at 0x100, 5 sparse, 2 at 0xF0.
+        let bytes = [0x21, 16, 0x00, 0x01, 0x01, 5, 0x11, 2, 0xF0, 0];
+        assert_eq!(allocated_clusters(&bytes, 0x110), Ok(18));
+        assert_eq!(
+            allocated_clusters(&bytes, 0x10F),
+            Err(RunError::LcnOutOfRange)
+        );
+        assert_eq!(allocated_clusters(&[0x01], 9), Err(RunError::Truncated));
     }
 
     #[test]

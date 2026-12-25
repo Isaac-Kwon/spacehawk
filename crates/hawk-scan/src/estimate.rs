@@ -31,7 +31,7 @@ const MIN_CLUSTER_SIZE: u64 = 512;
 const MAX_CLUSTER_SIZE: u64 = 2 * 1024 * 1024;
 
 /// Attributes of a file whose contents are not on this computer.
-const ONLINE_ONLY_ATTRIBUTES: u32 =
+pub(crate) const ONLINE_ONLY_ATTRIBUTES: u32 =
     attr::OFFLINE | attr::RECALL_ON_OPEN | attr::RECALL_ON_DATA_ACCESS;
 
 /// How the cluster size was found.

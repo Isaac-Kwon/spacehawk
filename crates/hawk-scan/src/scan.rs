@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use hawk_model::Tree;
 
 use crate::estimate::VolumeFacts;
+use crate::mft::NtfsSummary;
 
 /// Largest default number of worker threads.
 const MAX_DEFAULT_THREADS: usize = 16;
@@ -185,6 +186,20 @@ impl Progress {
         self.skipped.load(Ordering::Relaxed)
     }
 
+    /// Sets the counters back to 0, before another scanner starts over.
+    pub(crate) fn restart(&self) {
+        for counter in [
+            &self.files,
+            &self.dirs,
+            &self.bytes_allocated,
+            &self.skipped,
+            &self.done,
+            &self.total_hint,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn add(&self, files: u64, dirs: u64, bytes_allocated: u64) {
         self.files.fetch_add(files, Ordering::Relaxed);
         self.dirs.fetch_add(dirs, Ordering::Relaxed);
@@ -240,28 +255,8 @@ pub struct ScanResult {
     pub estimated: bool,
     /// What only an MFT scan knows; `None` for the directory walker.
     pub ntfs: Option<NtfsSummary>,
-}
-
-/// Facts about a whole NTFS volume, found by reading its MFT.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NtfsSummary {
-    /// Allocated bytes of `$MFT`. Part of `metadata_allocated`.
-    pub mft_allocated: u64,
-    /// Allocated bytes of all NTFS metadata files, including `$MFT`. They are **not** in
-    /// the tree, so that adding this to the tree's total counts nothing twice.
-    pub metadata_allocated: u64,
-    pub records_total: u64,
-    pub records_in_use: u64,
-    /// Records in use that could not be read or made no sense.
-    pub bad_records: u64,
-    /// Entries whose parent is missing or cyclic.
-    pub orphans: u64,
-    /// Additional names of files that were already counted.
-    pub hard_links_deduplicated: u64,
-    /// From the volume's allocation bitmap, if it was read.
-    pub free_clusters: Option<u64>,
-    pub cluster_size: u64,
-    pub total_bytes: u64,
+    /// Why a drive was walked although an MFT scan was wanted.
+    pub fallback: Option<String>,
 }
 
 impl ScanResult {
@@ -281,6 +276,7 @@ impl ScanResult {
             stats: ScanStats::default(),
             estimated,
             ntfs: None,
+            fallback: None,
         }
     }
 }

@@ -45,6 +45,9 @@ impl NodeFlags {
     pub const ESTIMATED: Self = Self(1 << 6);
     /// The file is assumed to be stored inside its file record.
     pub const RESIDENT_GUESS: Self = Self(1 << 7);
+    /// A further name of a file whose size is counted at another of its names; this
+    /// node's own sizes are 0.
+    pub const HARD_LINK: Self = Self(1 << 8);
 
     /// Whether every bit of `other` is set.
     pub fn contains(self, other: Self) -> bool {
@@ -291,7 +294,7 @@ impl Tree {
             root_name: self.root_name.clone(),
             joined: self.joined,
         };
-        tree.reserve(self);
+        tree.reserve_for(self);
         // The new id of every copied node; `NONE` for `at` and everything below it.
         let mut moved = vec![NONE; self.nodes.len()];
         if let Some(root) = moved.first_mut() {
@@ -320,6 +323,12 @@ impl Tree {
         }
         tree.sum_totals();
         Ok((tree, replacement))
+    }
+
+    /// Makes room for more nodes and name bytes, to avoid moving them while adding.
+    pub fn reserve(&mut self, nodes: usize, name_bytes: usize) {
+        self.nodes.reserve(nodes);
+        self.names.reserve(name_bytes);
     }
 
     pub fn root(&self) -> NodeId {
@@ -397,7 +406,7 @@ impl Tree {
     fn graft(&mut self, source: &Tree, target: NodeId) -> Result<(), ModelError> {
         // Nodes are copied in order, so every id moves by the same distance: 1 to `first`.
         let first = u32::try_from(self.nodes.len()).map_err(|_| ModelError::TooManyNodes)?;
-        self.reserve(source);
+        self.reserve_for(source);
         for (index, node) in source.nodes.iter().enumerate().skip(1) {
             let parent = match node.parent.checked_sub(1) {
                 None => target,
@@ -409,7 +418,7 @@ impl Tree {
     }
 
     /// Makes room for the contents of `source`, so that large copies do not reallocate.
-    fn reserve(&mut self, source: &Tree) {
+    fn reserve_for(&mut self, source: &Tree) {
         self.nodes.reserve(source.nodes.len());
         self.dirs.reserve(source.dirs.len());
         self.names.reserve(source.names.len());

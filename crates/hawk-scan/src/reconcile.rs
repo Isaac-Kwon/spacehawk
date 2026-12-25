@@ -362,6 +362,7 @@ mod tests {
             stats: ScanStats::default(),
             estimated: true,
             ntfs: None,
+            fallback: None,
         }
     }
 

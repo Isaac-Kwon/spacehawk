@@ -9,4 +9,4 @@ pub mod record;
 pub mod runlist;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;

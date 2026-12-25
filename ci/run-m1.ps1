@@ -273,7 +273,7 @@ try {
         -Arguments @('check-sizes', $env:ProgramFiles, '--sample', '3000') `
         -TimeoutSeconds 600 -KeyPattern $sizeKeys -Report
 
-    Invoke-Step -Name 'scan-c' -Arguments @('scan', 'C:\', '--top', '30') `
+    Invoke-Step -Name 'scan-c' -Arguments @('scan', 'C:\', '--walk', '--top', '30') `
         -TimeoutSeconds 900 -KeyPattern $scanKeys -Report
 
     Invoke-Step -Name 'bench-synthetic' -Arguments @('bench', 'synthetic', '--files', '2000000') `
