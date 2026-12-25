@@ -23,4 +23,5 @@ mod scan;
 
 pub use scan::{
     CancelToken, Progress, ScanError, ScanOptions, ScanResult, ScanStats, Scanner, Skipped,
+    join_results,
 };

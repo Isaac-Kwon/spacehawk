@@ -67,8 +67,28 @@ pub struct VolumeFacts {
     pub file_record_size: u64,
 }
 
-/// Finds the volume facts for a scan of `path`.
-pub fn volume_facts(path: &Path, source: &dyn DirSource) -> VolumeFacts {
+impl VolumeFacts {
+    /// The facts of several volumes as one: only what they agree on. A cluster size they
+    /// do not share is replaced by the largest one, marked as assumed.
+    pub(crate) fn merge(self, other: Self) -> Self {
+        let same_cluster =
+            self.cluster_size == other.cluster_size && self.cluster_source == other.cluster_source;
+        Self {
+            cluster_size: self.cluster_size.max(other.cluster_size),
+            cluster_source: if same_cluster {
+                self.cluster_source
+            } else {
+                ClusterSource::Assumed
+            },
+            ntfs: self.ntfs.filter(|_| self.ntfs == other.ntfs),
+            file_record_size: self.file_record_size.max(other.file_record_size),
+        }
+    }
+}
+
+/// Finds the volume facts for a scan of `path`. Looking at sample files ends early once
+/// `stop` returns true.
+pub fn volume_facts(path: &Path, source: &dyn DirSource, stop: &dyn Fn() -> bool) -> VolumeFacts {
     let mut ntfs = None;
     if let Some(boot) = source.boot_region(path) {
         match BootSector::parse(&boot) {
@@ -92,7 +112,7 @@ pub fn volume_facts(path: &Path, source: &dyn DirSource) -> VolumeFacts {
             .file_system(path)
             .map(|name| name.eq_ignore_ascii_case("NTFS"));
     }
-    let (cluster_size, cluster_source) = match infer_cluster_size(path, source) {
+    let (cluster_size, cluster_source) = match infer_cluster_size(path, source, stop) {
         Some(size) => (size, ClusterSource::Inferred),
         None => (ASSUMED_CLUSTER_SIZE, ClusterSource::Assumed),
     };
@@ -106,7 +126,7 @@ pub fn volume_facts(path: &Path, source: &dyn DirSource) -> VolumeFacts {
 
 /// The greatest common divisor of the allocated sizes of a few ordinary files, found by
 /// a small breadth-first search below `root`.
-fn infer_cluster_size(root: &Path, source: &dyn DirSource) -> Option<u64> {
+fn infer_cluster_size(root: &Path, source: &dyn DirSource, stop: &dyn Fn() -> bool) -> Option<u64> {
     let special = attr::SPARSE_FILE | attr::COMPRESSED | attr::REPARSE_POINT;
     let mut queue = VecDeque::from([root.to_path_buf()]);
     let mut listed = 0;
@@ -116,8 +136,10 @@ fn infer_cluster_size(root: &Path, source: &dyn DirSource) -> Option<u64> {
     while listed < PROBE_MAX_DIRS && samples < PROBE_SAMPLES && queries < PROBE_MAX_QUERIES {
         let Some(dir) = queue.pop_front() else { break };
         listed += 1;
-        let Ok(mut listing) = source.list(&dir) else {
-            continue;
+        let mut listing = match source.list_until(&dir, stop) {
+            Ok(Some(listing)) => listing,
+            Ok(None) => return None,
+            Err(_) => continue,
         };
         listing.entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in listing.entries {
@@ -136,6 +158,10 @@ fn infer_cluster_size(root: &Path, source: &dyn DirSource) -> Option<u64> {
                 || queries >= PROBE_MAX_QUERIES
             {
                 continue;
+            }
+            // One query can take tens of milliseconds.
+            if stop() {
+                return None;
             }
             queries += 1;
             if let Some(size) = source.allocation_size(&dir.join(&entry.name))
@@ -344,6 +370,23 @@ mod tests {
         link.is_link = true;
         let sized = estimate(&link, &facts);
         assert_eq!((sized.allocated, sized.flags), (0, NodeFlags::LINK));
+    }
+
+    #[test]
+    fn merged_facts_hold_only_what_the_volumes_share() {
+        let small = ntfs(4096);
+        assert_eq!(small.merge(small), small);
+        let large = VolumeFacts {
+            cluster_size: 65_536,
+            cluster_source: ClusterSource::BootSector,
+            ntfs: None,
+            file_record_size: 1024,
+        };
+        let merged = small.merge(large);
+        assert_eq!(merged, large.merge(small));
+        assert_eq!(merged.cluster_size, 65_536);
+        assert_eq!(merged.cluster_source, ClusterSource::Assumed);
+        assert_eq!(merged.ntfs, None);
     }
 
     #[test]

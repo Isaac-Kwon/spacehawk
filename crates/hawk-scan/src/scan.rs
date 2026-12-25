@@ -3,9 +3,11 @@
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::{Duration, Instant};
+
+use hawk_model::Tree;
 
 use crate::estimate::VolumeFacts;
 
@@ -50,16 +52,119 @@ impl CancelToken {
     }
 }
 
-/// Counters that another thread may read while a scan runs.
+/// Counters that another thread may read while a scan runs, and an optional receiver of
+/// partial results.
 #[derive(Debug, Default)]
 pub struct Progress {
     files: AtomicU64,
     dirs: AtomicU64,
     bytes_allocated: AtomicU64,
     skipped: AtomicU64,
+    total_hint: AtomicU64,
+    done: AtomicU64,
+    partial: Option<Partial>,
+}
+
+/// After a call of the sink that took some time, it is left alone for this many times as
+/// long, so that it uses at most a tenth of the time of the scan.
+const SINK_PAUSE_FACTOR: u32 = 9;
+
+/// Where partial results go.
+struct Partial {
+    interval: Duration,
+    sink: Box<dyn Fn(&Tree) + Send + Sync>,
+    /// When the sink may be called next; `None` for never.
+    due: Mutex<Option<Instant>>,
+}
+
+impl fmt::Debug for Partial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Partial")
+            .field("interval", &self.interval)
+            .field("due", &self.due)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How long to leave the sink alone after a call that took `cost`.
+fn sink_pause(interval: Duration, cost: Duration) -> Duration {
+    interval.max(cost.saturating_mul(SINK_PAUSE_FACTOR))
 }
 
 impl Progress {
+    /// Counters that also hand the unfinished tree to `sink` from time to time, for
+    /// showing results while the scan runs.
+    ///
+    /// The sink runs on the thread that builds the tree, which waits for it. It is called
+    /// at most once per `interval`, and less often if it is slow: the pause after a call
+    /// is at least nine times as long as the call. Copying the tree takes longer the
+    /// larger it gets, so the copies become rarer and the scan as a whole stays linear.
+    ///
+    /// The tree is valid and its totals are up to date, but it is only lent. The cheapest
+    /// way to keep it is `Arc::new(tree.clone())`: that copies four vectors and nothing
+    /// per node. Sorting, statistics and layout belong on another thread. A sink whose
+    /// receiver has not taken the previous copy yet should return without making another,
+    /// since every copy needs as much memory as the tree.
+    ///
+    /// The finished tree does not go to the sink; it is in the [`ScanResult`]. Nothing is
+    /// sent after cancelling. If scans running in parallel share one `Progress`, their
+    /// trees take turns and are told apart by the name of the root.
+    pub fn with_partial(
+        interval: Duration,
+        sink: impl Fn(&Tree) + Send + Sync + 'static,
+    ) -> Progress {
+        Progress {
+            partial: Some(Partial {
+                interval,
+                sink: Box::new(sink),
+                due: Mutex::new(Instant::now().checked_add(interval)),
+            }),
+            ..Progress::default()
+        }
+    }
+
+    /// Hands the tree to the sink if there is one and it is due. Cheap otherwise, so
+    /// scanners may call this after every step of building the tree.
+    pub(crate) fn offer_partial(&self, tree: &Tree) {
+        let Some(partial) = &self.partial else { return };
+        let mut due = match partial.due.try_lock() {
+            Ok(due) => due,
+            // A sink that panicked earlier leaves nothing inconsistent behind.
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            // Another scan is calling the sink.
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let started = Instant::now();
+        if due.is_none_or(|due| started < due) {
+            return;
+        }
+        (partial.sink)(tree);
+        let pause = sink_pause(partial.interval, started.elapsed());
+        *due = Instant::now().checked_add(pause);
+    }
+
+    /// The number of steps the scan will take, 0 if unknown. The unit is up to the
+    /// scanner, such as file records; it is the same as for [`done`](Self::done).
+    pub fn total_hint(&self) -> u64 {
+        self.total_hint.load(Ordering::Relaxed)
+    }
+
+    /// Sets [`total_hint`](Self::total_hint).
+    pub fn set_total_hint(&self, total: u64) {
+        self.total_hint.store(total, Ordering::Relaxed);
+    }
+
+    /// Steps taken so far. The directory walker counts the folders it is finished with,
+    /// without knowing their total.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Adds to [`done`](Self::done).
+    pub fn add_done(&self, steps: u64) {
+        self.done.fetch_add(steps, Ordering::Relaxed);
+    }
+
     /// Files found so far, not counting links.
     pub fn files(&self) -> u64 {
         self.files.load(Ordering::Relaxed)
@@ -122,9 +227,10 @@ pub struct ScanStats {
 
 /// What a scan produced.
 pub struct ScanResult {
-    /// The root node is named with the whole of [`root_path`](Self::root_path).
-    pub tree: hawk_model::Tree,
-    /// The absolute path that was scanned.
+    /// The root node is named with the whole of [`root_path`](Self::root_path), unless
+    /// the tree is joined.
+    pub tree: Tree,
+    /// The absolute path that was scanned. Empty for a joined tree.
     pub root_path: PathBuf,
     /// Folders that could not be listed, sorted by path.
     pub skipped: Vec<Skipped>,
@@ -132,6 +238,87 @@ pub struct ScanResult {
     pub stats: ScanStats,
     /// Whether allocated sizes are estimates.
     pub estimated: bool,
+}
+
+impl ScanResult {
+    /// A result with nothing skipped and empty statistics, for the scanner to fill in.
+    /// All results are made here, so that a new field needs a default in one place only.
+    pub(crate) fn new(
+        tree: Tree,
+        root_path: PathBuf,
+        volume: VolumeFacts,
+        estimated: bool,
+    ) -> Self {
+        Self {
+            tree,
+            root_path,
+            skipped: Vec::new(),
+            volume,
+            stats: ScanStats::default(),
+            estimated,
+        }
+    }
+}
+
+impl ScanStats {
+    /// Adds the counts of another scan.
+    fn add(&mut self, other: &Self) {
+        self.files = self.files.saturating_add(other.files);
+        self.dirs = self.dirs.saturating_add(other.dirs);
+        self.links = self.links.saturating_add(other.links);
+        self.online_only = self.online_only.saturating_add(other.online_only);
+        self.exact_queries = self.exact_queries.saturating_add(other.exact_queries);
+        self.entry_errors = self.entry_errors.saturating_add(other.entry_errors);
+        self.elapsed = self.elapsed.saturating_add(other.elapsed);
+        self.cancelled |= other.cancelled;
+    }
+}
+
+/// Combines the scans of several drives or folders into one result with a joined tree
+/// (see [`Tree::join`]), labelled with the scanned paths. A single result is returned as
+/// it is, and no result at all is an error.
+///
+/// Counts are summed, also the elapsed time: scans that ran at the same time took less.
+/// The result is estimated or cancelled if any part is. The volume facts keep only what
+/// all volumes share. The parts must not overlap, or files are counted twice.
+pub fn join_results(results: Vec<ScanResult>) -> Result<ScanResult, ScanError> {
+    let mut results = results.into_iter();
+    let Some(first) = results.next() else {
+        return Err(ScanError::RootUnreadable {
+            path: PathBuf::new(),
+            reason: "there is nothing to scan".to_string(),
+        });
+    };
+    if results.as_slice().is_empty() {
+        return Ok(first);
+    }
+
+    let ScanResult {
+        tree,
+        mut skipped,
+        mut volume,
+        mut stats,
+        mut estimated,
+        ..
+    } = first;
+    let mut label = tree.name_wide(tree.root());
+    let mut trees = vec![tree];
+    for part in results {
+        label.extend(", ".encode_utf16());
+        label.extend(part.tree.name_wide(part.tree.root()));
+        trees.push(part.tree);
+        skipped.extend(part.skipped);
+        volume = volume.merge(part.volume);
+        stats.add(&part.stats);
+        estimated |= part.estimated;
+    }
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let tree = Tree::join(&label, &trees)?;
+    let mut joined = ScanResult::new(tree, PathBuf::new(), volume, estimated);
+    joined.skipped = skipped;
+    joined.stats = stats;
+    Ok(joined)
 }
 
 /// Why a scan produced nothing.
@@ -180,4 +367,124 @@ pub trait Scanner {
         cancel: &CancelToken,
         progress: &Progress,
     ) -> Result<ScanResult, ScanError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use hawk_model::names::wide;
+    use hawk_model::{NewNode, NodeFlags, NodeKind};
+
+    use super::*;
+    use crate::estimate::ClusterSource;
+
+    const LONG: Duration = Duration::from_secs(3600);
+
+    fn counting(interval: Duration, calls: &Arc<AtomicUsize>, cost: Duration) -> Progress {
+        let calls = Arc::clone(calls);
+        Progress::with_partial(interval, move |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(cost);
+        })
+    }
+
+    #[test]
+    fn a_slow_sink_gets_at_most_a_tenth_of_the_time() {
+        let millis = Duration::from_millis;
+        assert_eq!(sink_pause(millis(500), millis(1)), millis(500));
+        assert_eq!(sink_pause(millis(500), millis(100)), millis(900));
+        assert_eq!(sink_pause(Duration::ZERO, Duration::MAX), Duration::MAX);
+    }
+
+    #[test]
+    fn the_sink_is_called_only_when_due() {
+        let tree = Tree::new(&wide("r"));
+        for interval in [LONG, Duration::MAX] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let progress = counting(interval, &calls, Duration::ZERO);
+            progress.offer_partial(&tree);
+            assert_eq!(calls.load(Ordering::Relaxed), 0);
+        }
+
+        // Due at once, and then not before 900 ms have passed.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let progress = counting(Duration::ZERO, &calls, Duration::from_millis(100));
+        let started = Instant::now();
+        progress.offer_partial(&tree);
+        progress.offer_partial(&tree);
+        if started.elapsed() < Duration::from_millis(900) {
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+        }
+        assert!(format!("{progress:?}").contains("interval"));
+        Progress::default().offer_partial(&tree);
+    }
+
+    fn part(root: &str, size: u64, estimated: bool) -> ScanResult {
+        let mut tree = Tree::new(&wide(root));
+        let node = NewNode {
+            name: &wide("f"),
+            kind: NodeKind::File,
+            flags: NodeFlags::default(),
+            logical: size,
+            allocated: size,
+            modified: 0,
+            created: 0,
+            attributes: 0,
+        };
+        tree.add_child(tree.root(), &node).expect("add");
+        let volume = VolumeFacts {
+            cluster_size: 4096,
+            cluster_source: ClusterSource::BootSector,
+            ntfs: Some(true),
+            file_record_size: 1024,
+        };
+        let mut result = ScanResult::new(tree, PathBuf::from(root), volume, estimated);
+        result.stats.files = 1;
+        result.stats.elapsed = Duration::from_secs(1);
+        result.skipped.push(Skipped {
+            path: PathBuf::from(format!("{root}locked")),
+            reason: String::new(),
+            access_denied: true,
+        });
+        result
+    }
+
+    #[test]
+    fn joins_the_results_of_several_drives() {
+        let mut second = part("C:\\", 20, false);
+        second.stats.cancelled = true;
+        let parts = vec![part("D:\\", 10, true), second];
+        let volume = parts[0].volume;
+        let joined = join_results(parts).expect("join");
+        let tree = &joined.tree;
+        tree.check_invariants().expect("invariants");
+        assert!(tree.is_joined());
+        assert_eq!(tree.name_lossy(tree.root()), "D:\\, C:\\");
+        assert_eq!(tree.total_allocated(tree.root()), 30);
+        let file = tree
+            .find_wide(&[wide("C:\\"), wide("f")])
+            .expect("the file exists");
+        assert_eq!(tree.path_wide(file), wide("C:\\f"));
+        assert!(joined.estimated && joined.stats.cancelled);
+        assert_eq!(joined.stats.files, 2);
+        assert_eq!(joined.stats.elapsed, Duration::from_secs(2));
+        assert_eq!(joined.volume, volume);
+        let skipped: Vec<_> = joined.skipped.iter().map(|s| s.path.clone()).collect();
+        assert_eq!(
+            skipped,
+            [PathBuf::from("C:\\locked"), PathBuf::from("D:\\locked")]
+        );
+    }
+
+    #[test]
+    fn joining_one_result_or_none() {
+        let one = join_results(vec![part("C:\\", 5, false)]).expect("one");
+        assert!(!one.tree.is_joined());
+        assert_eq!(one.root_path, PathBuf::from("C:\\"));
+        assert!(matches!(
+            join_results(Vec::new()),
+            Err(ScanError::RootUnreadable { .. })
+        ));
+    }
 }

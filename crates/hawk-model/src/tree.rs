@@ -121,6 +121,22 @@ pub(crate) struct Node {
     name_len: u16,
 }
 
+impl Node {
+    /// The node, with times and attributes that are 0 (unknown) taken from `old`.
+    fn with_unknown_from(mut self, old: &Node) -> Self {
+        if self.modified == 0 {
+            self.modified = old.modified;
+        }
+        if self.created == 0 {
+            self.created = old.created;
+        }
+        if self.attributes == 0 {
+            self.attributes = old.attributes;
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Dir {
     first_child: u32,
@@ -144,6 +160,22 @@ impl Dir {
             dirs: 0,
         }
     }
+
+    fn add(&mut self, logical: u64, allocated: u64, files: u32, dirs: u32) {
+        self.total_logical = self.total_logical.saturating_add(logical);
+        self.total_allocated = self.total_allocated.saturating_add(allocated);
+        self.files = self.files.saturating_add(files);
+        self.dirs = self.dirs.saturating_add(dirs);
+    }
+}
+
+/// Where the next node goes.
+struct Slot {
+    id: u32,
+    /// The folder record of its parent.
+    parent_dir: u32,
+    /// The folder record it gets if it is a folder.
+    dir: u32,
 }
 
 /// A file tree with up-to-date totals for every folder.
@@ -157,6 +189,8 @@ pub struct Tree {
     names: Vec<u8>,
     /// The root's name is a path and may be longer than other names.
     root_name: Vec<u8>,
+    /// The root is synthetic and its children are the roots of several scans.
+    joined: bool,
 }
 
 impl Tree {
@@ -181,7 +215,111 @@ impl Tree {
             dirs: vec![Dir::new(0, 0)],
             names: Vec::new(),
             root_name: encoded,
+            joined: false,
         }
+    }
+
+    /// One tree out of several, such as the scans of several drives. The new root is
+    /// synthetic: it has the label `name`, no size of its own and no path. Its children
+    /// are the roots of `parts`, in order, as folders. A part that is itself joined
+    /// contributes its children instead. Takes time linear in the size of the result.
+    pub fn join(name: &[u16], parts: &[Tree]) -> Result<Tree, ModelError> {
+        let mut tree = Tree::new(name);
+        tree.joined = true;
+        for part in parts {
+            let target = if part.joined {
+                tree.root()
+            } else {
+                let root = part.nodes.first().ok_or(ModelError::BadNode)?;
+                tree.link_copy(NodeId(0), &part.root_name, root)?
+            };
+            tree.graft(part, target)?;
+        }
+        tree.sum_totals();
+        Ok(tree)
+    }
+
+    /// Whether the tree was made by [`join`](Self::join): the root is not a folder on
+    /// disk, and its children are named with whole paths.
+    pub fn is_joined(&self) -> bool {
+        self.joined
+    }
+
+    /// A copy in which `at` and everything below it is replaced by the contents of `new`,
+    /// or removed if `new` is `None`. Returns the id of the replacement in the copy; the
+    /// ids of other nodes may change too. Takes time linear in the size of both trees.
+    ///
+    /// The replacement keeps the name of `at` and its place among its siblings. The rest
+    /// comes from the root of `new`, except that times and attributes which are 0
+    /// (unknown) there are kept from `at`.
+    ///
+    /// Fails with [`ModelError::BadNode`] if `at` does not exist, if the root would be
+    /// removed, or if a joined tree would replace anything but the root.
+    pub fn with_subtree(
+        &self,
+        at: NodeId,
+        new: Option<&Tree>,
+    ) -> Result<(Tree, Option<NodeId>), ModelError> {
+        let old = self.node(at).ok_or(ModelError::BadNode)?;
+        let new_root = match new {
+            Some(new) => {
+                let root = new.nodes.first().ok_or(ModelError::BadNode)?;
+                Some(root.clone().with_unknown_from(old))
+            }
+            None => None,
+        };
+        if at == self.root() {
+            let (Some(new), Some(new_root)) = (new, new_root) else {
+                return Err(ModelError::BadNode);
+            };
+            let mut tree = new.clone();
+            tree.root_name.clone_from(&self.root_name);
+            if let Some(root) = tree.nodes.first_mut() {
+                *root = new_root;
+            }
+            return Ok((tree, Some(at)));
+        }
+        if new.is_some_and(Tree::is_joined) {
+            return Err(ModelError::BadNode);
+        }
+
+        let root = self.nodes.first().ok_or(ModelError::BadNode)?;
+        let mut tree = Tree {
+            nodes: vec![root.clone()],
+            dirs: vec![Dir::new(root.logical, root.allocated)],
+            names: Vec::new(),
+            root_name: self.root_name.clone(),
+            joined: self.joined,
+        };
+        tree.reserve(self);
+        // The new id of every copied node; `NONE` for `at` and everything below it.
+        let mut moved = vec![NONE; self.nodes.len()];
+        if let Some(root) = moved.first_mut() {
+            *root = 0;
+        }
+        let mut replacement = None;
+        for (index, node) in self.nodes.iter().enumerate().skip(1) {
+            let parent = moved.get(node.parent as usize).copied().unwrap_or(NONE);
+            if parent == NONE {
+                continue;
+            }
+            let name = self.stored_name(index, node);
+            if index == at.0 as usize {
+                if let Some(new_root) = &new_root {
+                    replacement = Some(tree.link_copy(NodeId(parent), name, new_root)?);
+                }
+                continue;
+            }
+            let id = tree.link_copy(NodeId(parent), name, node)?;
+            if let Some(entry) = moved.get_mut(index) {
+                *entry = id.0;
+            }
+        }
+        if let (Some(new), Some(target)) = (new, replacement) {
+            tree.graft(new, target)?;
+        }
+        tree.sum_totals();
+        Ok((tree, replacement))
     }
 
     pub fn root(&self) -> NodeId {
@@ -211,28 +349,13 @@ impl Tree {
 
     /// Stores and links a node without touching any totals.
     fn link_child(&mut self, parent: NodeId, node: &NewNode<'_>) -> Result<NodeId, ModelError> {
-        let parent_dir = self.node(parent).ok_or(ModelError::BadNode)?.dir;
-        let last_child = self
-            .dirs
-            .get(parent_dir as usize)
-            .ok_or(ModelError::NotADirectory)?
-            .last_child;
-        let id = u32::try_from(self.nodes.len())
-            .ok()
-            .filter(|&id| id != NONE)
-            .ok_or(ModelError::TooManyNodes)?;
+        let slot = self.next_slot(parent)?;
         let (name_offset, name_len) = self.push_name(node.name)?;
-
         let dir = match node.kind {
             NodeKind::File => NONE,
-            NodeKind::Dir => {
-                // There are never more folders than nodes, so this fits.
-                let index = u32::try_from(self.dirs.len()).map_err(|_| ModelError::TooManyNodes)?;
-                self.dirs.push(Dir::new(node.logical, node.allocated));
-                index
-            }
+            NodeKind::Dir => slot.dir,
         };
-        self.nodes.push(Node {
+        let record = Node {
             parent: parent.0,
             next_sibling: NONE,
             name_offset,
@@ -244,17 +367,110 @@ impl Tree {
             attributes: node.attributes,
             flags: node.flags,
             name_len,
-        });
-        if let Some(previous) = self.nodes.get_mut(last_child as usize) {
-            previous.next_sibling = id;
+        };
+        Ok(self.attach(&slot, record))
+    }
+
+    /// Like [`link_child`](Self::link_child), for a node of another tree. Everything but
+    /// the name is taken from `node`.
+    fn link_copy(
+        &mut self,
+        parent: NodeId,
+        name: &[u8],
+        node: &Node,
+    ) -> Result<NodeId, ModelError> {
+        let slot = self.next_slot(parent)?;
+        let (name_offset, name_len) = self.push_name_bytes(name)?;
+        let record = Node {
+            parent: parent.0,
+            next_sibling: NONE,
+            name_offset,
+            dir: if node.dir == NONE { NONE } else { slot.dir },
+            name_len,
+            ..node.clone()
+        };
+        Ok(self.attach(&slot, record))
+    }
+
+    /// Links copies of everything below the root of `source` under the folder `target`,
+    /// without touching any totals.
+    fn graft(&mut self, source: &Tree, target: NodeId) -> Result<(), ModelError> {
+        // Nodes are copied in order, so every id moves by the same distance: 1 to `first`.
+        let first = u32::try_from(self.nodes.len()).map_err(|_| ModelError::TooManyNodes)?;
+        self.reserve(source);
+        for (index, node) in source.nodes.iter().enumerate().skip(1) {
+            let parent = match node.parent.checked_sub(1) {
+                None => target,
+                Some(below) => NodeId(first.checked_add(below).ok_or(ModelError::TooManyNodes)?),
+            };
+            self.link_copy(parent, source.stored_name(index, node), node)?;
         }
-        if let Some(record) = self.dirs.get_mut(parent_dir as usize) {
+        Ok(())
+    }
+
+    /// Makes room for the contents of `source`, so that large copies do not reallocate.
+    fn reserve(&mut self, source: &Tree) {
+        self.nodes.reserve(source.nodes.len());
+        self.dirs.reserve(source.dirs.len());
+        self.names.reserve(source.names.len());
+    }
+
+    /// Where a new child of `parent` goes; fails if there can be none.
+    fn next_slot(&self, parent: NodeId) -> Result<Slot, ModelError> {
+        let parent_dir = self.node(parent).ok_or(ModelError::BadNode)?.dir;
+        if self.dirs.get(parent_dir as usize).is_none() {
+            return Err(ModelError::NotADirectory);
+        }
+        let id = u32::try_from(self.nodes.len())
+            .ok()
+            .filter(|&id| id != NONE)
+            .ok_or(ModelError::TooManyNodes)?;
+        // There are never more folders than nodes, so this fits.
+        let dir = u32::try_from(self.dirs.len()).map_err(|_| ModelError::TooManyNodes)?;
+        Ok(Slot {
+            id,
+            parent_dir,
+            dir,
+        })
+    }
+
+    /// Appends a finished node and links it as the last child of its parent.
+    fn attach(&mut self, slot: &Slot, node: Node) -> NodeId {
+        if node.dir != NONE {
+            self.dirs.push(Dir::new(node.logical, node.allocated));
+        }
+        self.nodes.push(node);
+        if let Some(record) = self.dirs.get_mut(slot.parent_dir as usize) {
             if record.first_child == NONE {
-                record.first_child = id;
+                record.first_child = slot.id;
             }
-            record.last_child = id;
+            let last_child = std::mem::replace(&mut record.last_child, slot.id);
+            if let Some(previous) = self.nodes.get_mut(last_child as usize) {
+                previous.next_sibling = slot.id;
+            }
         }
-        Ok(NodeId(id))
+        NodeId(slot.id)
+    }
+
+    /// Adds up the totals of all folders. Every folder must still have only its own share
+    /// in them, as after linking without [`propagate`](Self::propagate).
+    fn sum_totals(&mut self) {
+        // Children come after their parents, so each folder is complete when it is added.
+        for node in self.nodes.iter().skip(1).rev() {
+            let (logical, allocated, files, dirs) = match self.dirs.get(node.dir as usize) {
+                Some(d) => (
+                    d.total_logical,
+                    d.total_allocated,
+                    d.files,
+                    d.dirs.saturating_add(1),
+                ),
+                None => (node.logical, node.allocated, 1, 0),
+            };
+            let parent_dir = self.nodes.get(node.parent as usize).map_or(NONE, |p| p.dir);
+            if let Some(sum) = self.dirs.get_mut(parent_dir as usize) {
+                sum.add(logical, allocated, files, dirs);
+            }
+        }
     }
 
     /// Appends a name to the shared buffer and returns its offset and length.
@@ -265,6 +481,22 @@ impl Tree {
         }
         let start = self.names.len();
         encode_wtf8(name, &mut self.names);
+        self.finish_name(start)
+    }
+
+    /// [`push_name`](Self::push_name) for a name already in its stored form.
+    fn push_name_bytes(&mut self, name: &[u8]) -> Result<(u32, u16), ModelError> {
+        if name.len() > usize::from(u16::MAX) {
+            return Err(ModelError::NameTooLong);
+        }
+        let start = self.names.len();
+        self.names.extend_from_slice(name);
+        self.finish_name(start)
+    }
+
+    /// The offset and length of the name appended at `start`, which is removed again if
+    /// they do not fit.
+    fn finish_name(&mut self, start: usize) -> Result<(u32, u16), ModelError> {
         let offset = u32::try_from(start);
         let length = u16::try_from(self.names.len() - start);
         let fits = u32::try_from(self.names.len()).is_ok();
@@ -287,10 +519,7 @@ impl Tree {
         while let Some(node) = self.nodes.get(current as usize) {
             current = node.parent;
             if let Some(dir) = self.dirs.get_mut(node.dir as usize) {
-                dir.total_logical = dir.total_logical.saturating_add(logical);
-                dir.total_allocated = dir.total_allocated.saturating_add(allocated);
-                dir.files = dir.files.saturating_add(files);
-                dir.dirs = dir.dirs.saturating_add(dirs);
+                dir.add(logical, allocated, files, dirs);
             }
         }
     }
@@ -299,6 +528,16 @@ impl Tree {
     pub fn set_flags(&mut self, id: NodeId, flags: NodeFlags) {
         if let Some(node) = self.nodes.get_mut(id.0 as usize) {
             node.flags = node.flags.union(flags);
+        }
+    }
+
+    /// Sets the times (FILETIME ticks) and attributes of a node. [`new`](Self::new) leaves
+    /// those of the root at 0, "unknown".
+    pub fn set_info(&mut self, id: NodeId, modified: u64, created: u64, attributes: u32) {
+        if let Some(node) = self.nodes.get_mut(id.0 as usize) {
+            node.modified = modified;
+            node.created = created;
+            node.attributes = attributes;
         }
     }
 
@@ -332,13 +571,16 @@ impl Tree {
 
     /// The children in the order they were added.
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
-        let mut children = Vec::new();
-        let mut current = self.dir(id).map_or(NONE, |d| d.first_child);
-        while let Some(node) = self.nodes.get(current as usize) {
-            children.push(NodeId(current));
-            current = node.next_sibling;
-        }
-        children
+        self.child_ids(id).collect()
+    }
+
+    fn child_ids(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        // `NONE` is past the end of `nodes`, which ends the list.
+        let existing = move |index: u32| self.nodes.get(index as usize).map(|_| NodeId(index));
+        let first = self.dir(id).and_then(|dir| existing(dir.first_child));
+        std::iter::successors(first, move |&child| {
+            existing(self.node(child)?.next_sibling)
+        })
     }
 
     /// The children, largest total allocated size first; equal sizes by name.
@@ -355,12 +597,17 @@ impl Tree {
 
     /// The stored (WTF-8) form of a name.
     pub(crate) fn name_bytes(&self, id: NodeId) -> &[u8] {
-        if id.0 == 0 {
+        match self.node(id) {
+            Some(node) => self.stored_name(id.0 as usize, node),
+            None => &[],
+        }
+    }
+
+    /// The stored name of `node`, which is at `index`.
+    fn stored_name(&self, index: usize, node: &Node) -> &[u8] {
+        if index == 0 {
             return &self.root_name;
         }
-        let Some(node) = self.node(id) else {
-            return &[];
-        };
         let start = node.name_offset as usize;
         start
             .checked_add(usize::from(node.name_len))
@@ -378,30 +625,76 @@ impl Tree {
         lossy_wtf8(self.name_bytes(id)).into_owned()
     }
 
-    /// The node and its ancestors, root first.
-    fn lineage(&self, id: NodeId) -> Vec<NodeId> {
-        let mut lineage = Vec::new();
+    /// The node and its ancestors, root first. Empty if the node does not exist.
+    pub fn ancestors(&self, id: NodeId) -> Vec<NodeId> {
+        let mut ancestors = Vec::new();
         let mut current = self.node(id).map(|_| id);
         while let Some(node) = current {
-            lineage.push(node);
+            ancestors.push(node);
             current = self.parent(node);
         }
-        lineage.reverse();
-        lineage
+        ancestors.reverse();
+        ancestors
     }
 
-    /// The names from the root down to the node.
+    /// The nodes whose names make up the path of `id`: its ancestors without a synthetic
+    /// root.
+    fn path_nodes(&self, id: NodeId) -> Vec<NodeId> {
+        let mut nodes = self.ancestors(id);
+        if self.joined && !nodes.is_empty() {
+            nodes.remove(0);
+        }
+        nodes
+    }
+
+    /// The names from the root down to the node, including a synthetic root. Without the
+    /// first one they are what [`find_wide`](Self::find_wide) takes.
     pub fn path_components(&self, id: NodeId) -> Vec<Vec<u16>> {
-        self.lineage(id)
+        self.ancestors(id)
             .into_iter()
             .map(|node| self.name_wide(node))
             .collect()
     }
 
-    /// The readable path. No separator is doubled after a root such as `C:\`.
+    /// The exact Windows path, with `\` between names but not doubled after a root such as
+    /// `C:\`. Empty for a node that does not exist and for a synthetic root, which is not
+    /// a folder on disk.
+    pub fn path_wide(&self, id: NodeId) -> Vec<u16> {
+        const SEPARATOR: u16 = b'\\' as u16;
+        let mut path = Vec::new();
+        for node in self.path_nodes(id) {
+            if path.last().is_some_and(|&last| last != SEPARATOR) {
+                path.push(SEPARATOR);
+            }
+            path.extend(self.name_wide(node));
+        }
+        path
+    }
+
+    /// The node with these names below the root, which must match exactly; the root itself
+    /// if there are none. In a joined tree the first name is that of a part, such as
+    /// `C:\`.
+    pub fn find_wide(&self, path: &[Vec<u16>]) -> Option<NodeId> {
+        let mut current = self.root();
+        let mut stored = Vec::new();
+        for name in path {
+            stored.clear();
+            encode_wtf8(name, &mut stored);
+            current = self
+                .child_ids(current)
+                .find(|&child| self.name_bytes(child) == stored)?;
+        }
+        Some(current)
+    }
+
+    /// The readable path. No separator is doubled after a root such as `C:\`. A synthetic
+    /// root is left out, and has only its label for a path itself.
     pub fn path_lossy(&self, id: NodeId, separator: char) -> String {
+        if self.joined && id == self.root() {
+            return self.name_lossy(id);
+        }
         let mut path = String::new();
-        for node in self.lineage(id) {
+        for node in self.path_nodes(id) {
             if !path.is_empty() && !path.ends_with(separator) {
                 path.push(separator);
             }

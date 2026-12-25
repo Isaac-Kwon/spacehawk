@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hawk_model::{NodeFlags, NodeId, NodeKind, Tree};
 use hawk_platform::fs::{EntryInfo, Listing, attr};
@@ -78,6 +80,8 @@ struct Fake {
     cluster: Option<u64>,
     file_system: Option<&'static str>,
     cancel_at: Option<(PathBuf, CancelToken)>,
+    /// Cancels during the given allocation size query, counted from 1.
+    cancel_at_query: Option<(usize, CancelToken)>,
     listed: Mutex<Vec<PathBuf>>,
     queried: Mutex<Vec<PathBuf>>,
 }
@@ -116,7 +120,16 @@ impl DirSource for &Fake {
     }
 
     fn allocation_size(&self, path: &Path) -> Option<u64> {
-        self.queried.lock().expect("lock").push(path.to_path_buf());
+        let queries = {
+            let mut queried = self.queried.lock().expect("lock");
+            queried.push(path.to_path_buf());
+            queried.len()
+        };
+        if let Some((at, token)) = &self.cancel_at_query
+            && *at == queries
+        {
+            token.cancel();
+        }
         if let Some(&size) = self.exact.get(path) {
             return Some(size);
         }
@@ -436,4 +449,128 @@ fn same_result_for_any_thread_count() {
         (one.stats.files, one.stats.dirs, one.stats.links),
         (eight.stats.files, eight.stats.dirs, eight.stats.links)
     );
+}
+
+#[test]
+fn the_root_has_its_own_attributes_and_times() {
+    let result = scan(&sample());
+    let tree = &result.tree;
+    let root = tree.root();
+    assert_eq!(tree.attributes(root), attr::DIRECTORY);
+    assert_eq!((tree.modified(root), tree.created(root)), (1, 1));
+}
+
+#[test]
+fn cancel_stops_sizing_the_files_of_one_folder() {
+    let token = CancelToken::new();
+    let entries = (0..1000)
+        .map(|index| with_attributes(&format!("f{index}"), 1, attr::COMPRESSED))
+        .collect();
+    let mut fake = Fake::default().with(&root(), entries);
+    fake.cancel_at_query = Some((5, token.clone()));
+    let result = scan_with(&fake, 4, &token);
+    assert!(result.stats.cancelled);
+    assert_eq!(fake.queried.lock().expect("lock").len(), 5);
+}
+
+/// A folder `endless` whose listing ends only when the walker asks to stop. It cancels
+/// the scan itself as soon as that listing has begun.
+struct Endless {
+    token: CancelToken,
+    /// Listings of the folder that end normally first.
+    normal: usize,
+    visits: AtomicUsize,
+}
+
+impl DirSource for Endless {
+    fn list(&self, _path: &Path) -> io::Result<Listing> {
+        panic!("the walker must be able to interrupt a listing");
+    }
+
+    fn list_until(&self, path: &Path, stop: &dyn Fn() -> bool) -> io::Result<Option<Listing>> {
+        if path == root() {
+            return Ok(Some(Listing {
+                entries: vec![dir("endless").info()],
+                entry_errors: 0,
+            }));
+        }
+        if self.visits.fetch_add(1, Ordering::SeqCst) < self.normal {
+            return Ok(Some(Listing::default()));
+        }
+        self.token.cancel();
+        let started = Instant::now();
+        while !stop() {
+            assert!(started.elapsed() < Duration::from_secs(10), "not stopped");
+        }
+        Ok(None)
+    }
+
+    fn stat(&self, _path: &Path) -> io::Result<EntryInfo> {
+        Ok(dir("root").info())
+    }
+
+    fn allocation_size(&self, _path: &Path) -> Option<u64> {
+        None
+    }
+}
+
+#[test]
+fn cancel_interrupts_a_listing() {
+    // The cluster size probe lists the folder first, then a worker does.
+    for (normal, nodes) in [(0, 1), (1, 2)] {
+        let token = CancelToken::new();
+        let source = Endless {
+            token: token.clone(),
+            normal,
+            visits: AtomicUsize::new(0),
+        };
+        let result = Walker::new(source)
+            .scan(
+                &root(),
+                &ScanOptions { threads: 2 },
+                &token,
+                &Progress::default(),
+            )
+            .expect("scan");
+        assert!(result.stats.cancelled);
+        assert_eq!(result.tree.len(), nodes);
+        assert!(result.skipped.is_empty());
+    }
+}
+
+#[test]
+fn partial_results_are_valid_trees() {
+    let mut fake = sample();
+    let mut path = root().join("sub");
+    for _ in 0..200 {
+        fake = fake.with(&path, vec![dir("d"), file("f", 5000)]);
+        path = path.join("d");
+    }
+    fake = fake.with(&path, Vec::new());
+
+    let received: Arc<Mutex<Vec<Tree>>> = Arc::default();
+    let sink = Arc::clone(&received);
+    let progress = Progress::with_partial(Duration::ZERO, move |tree| {
+        sink.lock().expect("lock").push(tree.clone());
+    });
+    let result = Walker::new(&fake)
+        .scan(
+            &root(),
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &progress,
+        )
+        .expect("scan");
+
+    let received = received.lock().expect("lock");
+    assert!(!received.is_empty());
+    let mut previous = 0;
+    for tree in received.iter() {
+        tree.check_invariants().expect("invariants");
+        assert!(tree.len() >= previous && tree.len() <= result.tree.len());
+        previous = tree.len();
+    }
+    // The root, "sub", "locked" and the 200 folders below "sub".
+    assert_eq!(progress.done(), 203);
+    assert_eq!(progress.total_hint(), 0);
 }

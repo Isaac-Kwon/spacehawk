@@ -59,15 +59,24 @@ pub struct Listing {
 /// Lists a directory. Fails only if the directory itself cannot be opened; failures for
 /// single entries are counted in [`Listing::entry_errors`].
 pub fn list_dir(path: &Path) -> io::Result<Listing> {
+    list_dir_until(path, &|| false).map(Option::unwrap_or_default)
+}
+
+/// [`list_dir`] that asks `stop` before every entry and gives up with `None` once it
+/// returns true, because a huge folder takes seconds to list.
+pub fn list_dir_until(path: &Path, stop: &dyn Fn() -> bool) -> io::Result<Option<Listing>> {
     let mut listing = Listing::default();
     for entry in fs::read_dir(path)? {
+        if stop() {
+            return Ok(None);
+        }
         // `DirEntry::metadata` does not follow links.
         match entry.and_then(|entry| Ok((entry.file_name(), entry.metadata()?))) {
             Ok((name, metadata)) => listing.entries.push(imp::entry_info(name, &metadata)),
             Err(_) => listing.entry_errors = listing.entry_errors.saturating_add(1),
         }
     }
-    Ok(listing)
+    Ok(Some(listing))
 }
 
 /// Metadata of one path, without following it if it is a link.
@@ -233,6 +242,18 @@ mod tests {
         let folder = find(&listing, "folder");
         assert!(folder.is_dir && !folder.is_link);
         assert_ne!(folder.attributes & attr::DIRECTORY, 0);
+    }
+
+    #[test]
+    fn listing_stops_when_asked() {
+        let temp = TempDir::new();
+        for name in ["a", "b", "c"] {
+            fs::write(temp.0.join(name), b"").unwrap();
+        }
+        let asked = AtomicU32::new(0);
+        let stop = || asked.fetch_add(1, Ordering::Relaxed) == 1;
+        assert_eq!(list_dir_until(&temp.0, &stop).unwrap(), None);
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
     }
 
     #[test]

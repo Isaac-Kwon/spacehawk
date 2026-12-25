@@ -23,6 +23,8 @@ use crate::{
 
 /// Upper limit on worker threads, whatever the options ask for.
 const MAX_THREADS: usize = 64;
+/// Entries sorted between two checks for cancellation.
+const SORT_CHUNK: usize = 20_000;
 
 /// Scans folders through a [`DirSource`].
 pub struct Walker<S: DirSource> {
@@ -84,13 +86,25 @@ impl<S: DirSource> Scanner for Walker<S> {
         progress: &Progress,
     ) -> Result<ScanResult, ScanError> {
         let started = Instant::now();
-        let root_path = self.check_root(root)?;
-        let facts = estimate::volume_facts(&root_path, &self.source);
+        let (root_path, root_info) = self.check_root(root)?;
+        // Another scanner may have set a total before handing over to this one.
+        progress.set_total_hint(0);
+        let facts = estimate::volume_facts(&root_path, &self.source, &|| cancel.is_cancelled());
+        let mut tree = Tree::new(&name_to_wide(root_path.as_os_str()));
+        let root_node = tree.root();
+        tree.set_info(
+            root_node,
+            root_info.modified,
+            root_info.created,
+            root_info.attributes,
+        );
+        tree.set_flags(root_node, estimate::estimate(&root_info, &facts).flags);
         let mut builder = Builder {
-            tree: Tree::new(&name_to_wide(root_path.as_os_str())),
+            tree,
             skipped: Vec::new(),
             stats: ScanStats::default(),
             progress,
+            cancel,
         };
 
         if !cancel.is_cancelled() {
@@ -102,7 +116,8 @@ impl<S: DirSource> Scanner for Walker<S> {
                     }
                 })?;
             if let Some(listed) = listed {
-                let jobs = builder.append(builder.tree.root(), listed)?;
+                let jobs = builder.append(root_node, listed)?;
+                builder.folder_done();
                 self.walk(&mut builder, jobs, options, &facts, cancel)?;
             }
         }
@@ -116,20 +131,17 @@ impl<S: DirSource> Scanner for Walker<S> {
         skipped.sort_by(|a, b| a.path.cmp(&b.path));
         stats.cancelled = cancel.is_cancelled();
         stats.elapsed = started.elapsed();
-        Ok(ScanResult {
-            tree,
-            root_path,
-            skipped,
-            volume: facts,
-            stats,
-            estimated: true,
-        })
+        let mut result = ScanResult::new(tree, root_path, facts, true);
+        result.skipped = skipped;
+        result.stats = stats;
+        Ok(result)
     }
 }
 
 impl<S: DirSource> Walker<S> {
-    /// The absolute form of `root`, which must be a folder and not a link.
-    fn check_root(&self, root: &Path) -> Result<PathBuf, ScanError> {
+    /// The absolute form of `root`, which must be a folder and not a link, and what is
+    /// known about it.
+    fn check_root(&self, root: &Path) -> Result<(PathBuf, EntryInfo), ScanError> {
         let unreadable = |path: &Path, reason: String| ScanError::RootUnreadable {
             path: path.to_path_buf(),
             reason,
@@ -147,7 +159,7 @@ impl<S: DirSource> Walker<S> {
         } else if !info.is_dir {
             Err(unreadable(&path, "it is not a folder".to_string()))
         } else {
-            Ok(path)
+            Ok((path, info))
         }
     }
 
@@ -181,7 +193,8 @@ impl<S: DirSource> Walker<S> {
     }
 }
 
-/// Feeds the workers and builds the tree until no folder is outstanding.
+/// Feeds the workers and builds the tree until no folder is outstanding or the scan is
+/// cancelled. Results that are still on their way then are dropped.
 fn coordinate(
     builder: &mut Builder<'_>,
     first: Vec<Job>,
@@ -192,11 +205,12 @@ fn coordinate(
     let mut outstanding = 0_usize;
     let mut pending = first;
     loop {
-        if !cancel.is_cancelled() {
-            for job in pending.drain(..) {
-                if jobs.send(job).is_ok() {
-                    outstanding += 1;
-                }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        for job in pending.drain(..) {
+            if jobs.send(job).is_ok() {
+                outstanding += 1;
             }
         }
         if outstanding == 0 {
@@ -207,18 +221,19 @@ fn coordinate(
             return Ok(());
         };
         outstanding -= 1;
-        match message {
-            Message::Listed(node, listed) => pending = builder.append(node, listed)?,
+        pending = match message {
+            Message::Listed(node, listed) => builder.append(node, listed)?,
             Message::Failed(node, path, error) => {
-                pending = Vec::new();
                 builder.skip(node, path, &error);
+                Vec::new()
             }
-            Message::Cancelled => pending = Vec::new(),
-        }
+            Message::Cancelled => continue,
+        };
+        builder.folder_done();
     }
 }
 
-/// A worker thread: lists folders until there are no more.
+/// A worker thread: lists folders until there are no more or the scan is cancelled.
 fn work<S: DirSource>(
     source: &S,
     jobs: &Mutex<Receiver<Job>>,
@@ -226,7 +241,9 @@ fn work<S: DirSource>(
     facts: &VolumeFacts,
     cancel: &CancelToken,
 ) {
-    loop {
+    // Folders that are still queued need no answer after cancelling: the coordinator stops
+    // by itself, at the latest when the last worker is gone.
+    while !cancel.is_cancelled() {
         // The lock is released as soon as a job has been taken.
         let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
         let Ok(job) = job else { return };
@@ -273,22 +290,36 @@ fn list_folder<S: DirSource>(
     if cancel.is_cancelled() {
         return Ok(None);
     }
-    let mut listing = source.list(path)?;
-    // A fixed order, so that the tree does not depend on the source or on timing.
-    listing.entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let Some(mut listing) = source.list_until(path, &|| cancel.is_cancelled())? else {
+        return Ok(None);
+    };
+    // A fixed order, so that the tree does not depend on the source or on timing. A sort
+    // cannot be interrupted, so a huge folder is sorted in pieces; the last call then only
+    // merges them.
+    let by_name = |a: &EntryInfo, b: &EntryInfo| a.name.cmp(&b.name);
+    if listing.entries.len() > SORT_CHUNK {
+        for chunk in listing.entries.chunks_mut(SORT_CHUNK) {
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+            chunk.sort_by(by_name);
+        }
+    }
+    listing.entries.sort_by(by_name);
     let mut listed = Listed {
         children: Vec::with_capacity(listing.entries.len()),
         entry_errors: listing.entry_errors,
         exact_queries: 0,
     };
     for info in listing.entries {
+        // Checked for every entry: an exact query can take tens of milliseconds.
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         let sized = estimate::estimate(&info, facts);
         let mut allocated = sized.allocated;
         let mut flags = sized.flags;
         if sized.needs_exact {
-            if cancel.is_cancelled() {
-                return Ok(None);
-            }
             listed.exact_queries += 1;
             if let Some(exact) = source.allocation_size(&child_path(path, &info)) {
                 allocated = exact;
@@ -354,16 +385,29 @@ struct Builder<'a> {
     skipped: Vec<Skipped>,
     stats: ScanStats,
     progress: &'a Progress,
+    cancel: &'a CancelToken,
 }
 
 impl Builder<'_> {
-    /// Adds the children of `parent` and returns the folders to list next.
+    /// Reports that a folder has been dealt with.
+    fn folder_done(&self) {
+        self.progress.add_done(1);
+        if !self.cancel.is_cancelled() {
+            self.progress.offer_partial(&self.tree);
+        }
+    }
+
+    /// Adds the children of `parent` and returns the folders to list next. Stops in
+    /// between when the scan is cancelled.
     fn append(&mut self, parent: NodeId, listed: Listed) -> Result<Vec<Job>, ScanError> {
         self.stats.entry_errors += u64::from(listed.entry_errors);
         self.stats.exact_queries += listed.exact_queries;
         let mut jobs = Vec::new();
         let (mut files, mut dirs, mut bytes) = (0_u64, 0_u64, 0_u64);
         for child in listed.children {
+            if self.cancel.is_cancelled() {
+                break;
+            }
             let Child {
                 info,
                 allocated,

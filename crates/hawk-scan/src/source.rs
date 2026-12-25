@@ -12,6 +12,13 @@ pub trait DirSource: Sync {
     /// The entries of a folder. Links among them are reported, not followed.
     fn list(&self, path: &Path) -> io::Result<Listing>;
 
+    /// Like [`list`](Self::list), but gives up with `None` soon after `stop` returns true.
+    /// The default asks only once the whole folder has been listed.
+    fn list_until(&self, path: &Path, stop: &dyn Fn() -> bool) -> io::Result<Option<Listing>> {
+        let listing = self.list(path)?;
+        Ok((!stop()).then_some(listing))
+    }
+
     /// Information about one path, without following a link.
     fn stat(&self, path: &Path) -> io::Result<EntryInfo>;
 
@@ -36,6 +43,10 @@ pub struct PlatformSource;
 impl DirSource for PlatformSource {
     fn list(&self, path: &Path) -> io::Result<Listing> {
         hawk_platform::fs::list_dir(path)
+    }
+
+    fn list_until(&self, path: &Path, stop: &dyn Fn() -> bool) -> io::Result<Option<Listing>> {
+        hawk_platform::fs::list_dir_until(path, stop)
     }
 
     fn stat(&self, path: &Path) -> io::Result<EntryInfo> {
