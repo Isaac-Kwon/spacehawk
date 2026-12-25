@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use hawk_model::{Filter, synth};
+use hawk_model::{Filter, hints, synth};
 
 use crate::report::{Report, Verdict};
 
@@ -37,6 +37,9 @@ pub fn run(files: u32, seed: u64) -> ExitCode {
     let (largest, elapsed) = timed(|| tree.largest_files(LARGEST, &Filter::default()));
     report.add("largest_files_ms", millis(elapsed));
     report.add("largest_files_found", largest.len());
+    let (groups, elapsed) = timed(|| hints::find_hints(&tree));
+    report.add("find_hints_ms", millis(elapsed));
+    report.add("hint_groups", groups.len());
 
     let verdict = match invariants {
         Ok(()) => Verdict::Pass,
