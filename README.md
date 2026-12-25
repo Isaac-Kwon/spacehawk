@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="crates/hawk-gui/assets/spacehawk.svg" width="128" height="128" alt="spacehawk logo">
+</p>
+
 # spacehawk
 
 spacehawk is a disk space analyzer for Windows, written in safe Rust. It scans drives or

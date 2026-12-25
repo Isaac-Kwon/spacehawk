@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="8 8 240 240">
+  <title>spacehawk</title>
+  <!-- A hawk whose plumage is a treemap. spacehawk.ico is rendered from this file. -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#0f2341"/>
+  <path fill="#3fa7f0" d="M43.8 118C58.6 73.7 88.5 42.4 136 40C162 39 182 50 192 70L190.5 88L108 78L64 118Z"/>
+  <path fill="#f6f9fd" d="M38 140C39 135.2 40.1 130.6 41.4 126H68L111 87L189.3 96.5L184 124C181.4 130.1 177.7 135 174.1 140Z"/>
+  <path fill="#3fa7f0" d="M34 222C31.8 196.3 32.5 171.1 36.4 148H82V222Z"/>
+  <path fill="#8f7af0" d="M90 148H168.8C166.5 152.1 164.7 156.6 164 162C163.4 168.9 163.9 175.5 165.3 182H90Z"/>
+  <path fill="#2fc08f" d="M90 190H130V222H90Z"/>
+  <path fill="#3fa7f0" d="M138 190H167.5C171.2 201.3 177.3 212 184 222H138Z"/>
+  <path fill="#ffb02e" stroke="#0f2341" stroke-width="8" d="M194 68C228 75 240 102 231 150C221 131 207 127 185 129C178 108 182 86 194 68Z"/>
+  <path fill="#0f2341" d="M122 84L183 91C181 108 170 117 156 116C140 115 129 105 122 84Z"/>
+  <circle cx="158" cy="102" r="8" fill="#ffb02e"/>
+</svg>
