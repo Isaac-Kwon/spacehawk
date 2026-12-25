@@ -357,7 +357,11 @@ impl Tree {
     }
 
     /// Stores and links a node without touching any totals.
-    fn link_child(&mut self, parent: NodeId, node: &NewNode<'_>) -> Result<NodeId, ModelError> {
+    pub(crate) fn link_child(
+        &mut self,
+        parent: NodeId,
+        node: &NewNode<'_>,
+    ) -> Result<NodeId, ModelError> {
         let slot = self.next_slot(parent)?;
         let (name_offset, name_len) = self.push_name(node.name)?;
         let dir = match node.kind {
@@ -463,7 +467,7 @@ impl Tree {
 
     /// Adds up the totals of all folders. Every folder must still have only its own share
     /// in them, as after linking without [`propagate`](Self::propagate).
-    fn sum_totals(&mut self) {
+    pub(crate) fn sum_totals(&mut self) {
         // Children come after their parents, so each folder is complete when it is added.
         for node in self.nodes.iter().skip(1).rev() {
             let (logical, allocated, files, dirs) = match self.dirs.get(node.dir as usize) {
@@ -480,6 +484,23 @@ impl Tree {
                 sum.add(logical, allocated, files, dirs);
             }
         }
+    }
+
+    /// Adds to the own share of a folder whose totals are not summed up yet.
+    pub(crate) fn add_own(&mut self, id: NodeId, logical: u64, allocated: u64) {
+        let Some(node) = self.nodes.get_mut(id.0 as usize) else {
+            return;
+        };
+        node.logical = node.logical.saturating_add(logical);
+        node.allocated = node.allocated.saturating_add(allocated);
+        if let Some(dir) = self.dirs.get_mut(node.dir as usize) {
+            dir.add(logical, allocated, 0, 0);
+        }
+    }
+
+    /// Makes the root a synthetic one, as [`join`](Self::join) does.
+    pub(crate) fn mark_joined(&mut self) {
+        self.joined = true;
     }
 
     /// Appends a name to the shared buffer and returns its offset and length.
