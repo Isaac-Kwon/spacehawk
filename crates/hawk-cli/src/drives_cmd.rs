@@ -90,8 +90,8 @@ fn used(drive: &DriveInfo) -> Option<u64> {
 fn state(drive: &DriveInfo) -> &'static str {
     match drive.state {
         DriveState::Ready => "ready",
-        DriveState::NotReady => "not-ready",
-        DriveState::NotResponding => "not-responding",
+        DriveState::NotReady => "not_ready",
+        DriveState::NotResponding => "not_responding",
     }
 }
 
@@ -126,8 +126,8 @@ mod tests {
             "check: drives\ndrives: 3\n\
              drive      capacity          used          free  used %  file system  state\n\
              C:          4.0 KiB       3.0 KiB       1.0 KiB   75.0%  NTFS         ready\n\
-             D:                -             -             -       -  -            not-ready\n\
-             N:              1 B             -           2 B       -  -            not-responding\n\
+             D:                -             -             -       -  -            not_ready\n\
+             N:              1 B             -           2 B       -  -            not_responding\n\
              RESULT: PASS\n"
         );
     }
@@ -154,7 +154,7 @@ mod tests {
             "{\"drives\":[\
              {\"letter\":\"C:\",\"state\":\"ready\",\"capacity\":4096,\"free\":1024,\
              \"used\":3072,\"file_system\":\"NTFS\"},\
-             {\"letter\":\"D:\",\"state\":\"not-ready\",\"capacity\":null,\"free\":null,\
+             {\"letter\":\"D:\",\"state\":\"not_ready\",\"capacity\":null,\"free\":null,\
              \"used\":null,\"file_system\":null}]}"
         );
     }

@@ -176,6 +176,7 @@ hawk export <PATH> --csv|--json <file> [--folders-only] [--force]
 hawk reconcile <DRIVE> [--report <path>]
 spacehawk --smoke <DIR> --report <path> [--auto-exit-ms N]
 ci/run-gui.ps1
+ci/check-cli.ps1 [-BinDir target\release]
 hawk feasibility boot-sector <DRIVE> [--report <path>]
 hawk feasibility volume-props <DRIVE> [--report <path>]
 hawk feasibility recycle [--dir <dir>] [--report <path>]

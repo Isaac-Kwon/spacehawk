@@ -312,7 +312,17 @@ jobs:
       - name: Build the release CLI
         run: cargo build --locked --release -p hawk-cli
 
+      - name: Use the CLI from Windows PowerShell 5.1
+        shell: powershell
+        run: ./ci/check-cli.ps1
+
+      - name: Use the CLI from PowerShell 7
+        if: success() || failure()
+        shell: pwsh
+        run: ./ci/check-cli.ps1
+
       - name: Run the M1 scan checks
+        if: success() || failure()
         shell: powershell
         run: ./ci/run-m1.ps1
 

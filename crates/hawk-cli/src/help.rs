@@ -74,7 +74,8 @@ pub const COMMANDS: &[Entry] = &[
         details: "\
 Lists the largest direct children of PATH, or with --files the largest files in it.
 The root of an NTFS drive is read through its MFT if that is possible (administrator rights)
-and walked otherwise; --mft and --walk allow only one of the two. Walked sizes are estimates.",
+and walked otherwise; --mft and --walk allow only one of the two. Walked sizes are estimates.
+--report saves the text output and cannot be combined with --json.",
         options: &[
             option(
                 "--files",
