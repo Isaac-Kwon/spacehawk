@@ -30,6 +30,7 @@ hawk-model = { path = "crates/hawk-model" }
 hawk-scan = { path = "crates/hawk-scan" }
 hawk-treemap = { path = "crates/hawk-treemap" }
 hawk-platform = { path = "crates/hawk-platform" }
+hawk-actions = { path = "crates/hawk-actions" }
 
 # External crates: the complete allowlist (KICKOFF section 4). All from microsoft/windows-rs,
 # all pinned with `=`, all upgraded together. Never enable a `Win32_*` feature.

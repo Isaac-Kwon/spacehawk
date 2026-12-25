@@ -119,7 +119,7 @@ fn walks_a_real_folder() {
     let mut stream = OsString::from(&streams);
     stream.push(":extra");
     write(Path::new(&stream), 5000);
-    files.push(streams);
+    files.push(streams.clone());
 
     let korean = root.join("한글 파일.bin");
     write(&korean, 6000);
@@ -182,6 +182,13 @@ fn walks_a_real_folder() {
         assert_eq!(tree.own_logical(node), logical, "{path:?}");
         let allocated = tree.own_allocated(node);
         match winrt::file_allocation_size(path) {
+            // Windows adds the alternate streams of a file to its allocation size. The
+            // walker cannot see streams, so its estimate is short by exactly the two
+            // clusters of `:extra`. The MFT scanner counts them.
+            Ok(measured) if *path == streams => {
+                assert_eq!(allocated, 8192, "{path:?}");
+                assert_eq!(measured, allocated + 8192, "{path:?}");
+            }
             Ok(measured) if logical >= 4096 => {
                 assert_eq!(allocated, measured, "{path:?}");
             }

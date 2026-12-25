@@ -233,6 +233,7 @@ mod tests {
             logical: size,
             allocated: size,
             modified: 0,
+            created: 0,
             attributes: 0,
         };
         tree.add_child(parent, &node).expect("node fits")

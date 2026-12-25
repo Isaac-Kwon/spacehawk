@@ -23,7 +23,10 @@ dependencies = [
 name = "hawk-gui"
 version = "0.1.0"
 dependencies = [
+ "hawk-actions",
  "hawk-model",
+ "hawk-platform",
+ "hawk-scan",
  "hawk-treemap",
  "windows-canvas",
  "windows-reactor",

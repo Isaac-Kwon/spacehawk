@@ -10,6 +10,7 @@ fn entry(name: &[u16], kind: NodeKind, logical: u64, allocated: u64) -> NewNode<
         logical,
         allocated,
         modified: 0,
+        created: 0,
         attributes: 0,
     }
 }

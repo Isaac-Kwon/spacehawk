@@ -35,8 +35,8 @@ manifests. A dependency change that does not update this file fails the build.
 ## Crates linked into the executable
 
 "In the executable" means compiled for `x86_64-pc-windows-msvc` into `spacehawk.exe`
-(hawk-gui) or `hawk.exe` (hawk-cli). `spacehawk.exe` does not depend on `hawk-platform`
-yet, so the `windows` crate is currently compiled into `hawk.exe` only.
+(hawk-gui) or `hawk.exe` (hawk-cli). Both depend on `hawk-platform`, so the `windows` crate
+is compiled into both.
 
 | Crate | Version | Publisher | Pulled in by | What it is |
 |---|---|---|---|---|

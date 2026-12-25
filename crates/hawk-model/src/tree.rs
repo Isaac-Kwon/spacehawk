@@ -71,6 +71,8 @@ pub struct NewNode<'a> {
     pub allocated: u64,
     /// Windows FILETIME ticks (100 ns since 1601-01-01 UTC); 0 if unknown.
     pub modified: u64,
+    /// Creation time in the same form. Deleting checks it against the file on disk.
+    pub created: u64,
     pub attributes: u32,
 }
 
@@ -113,6 +115,7 @@ pub(crate) struct Node {
     logical: u64,
     allocated: u64,
     modified: u64,
+    created: u64,
     attributes: u32,
     flags: NodeFlags,
     name_len: u16,
@@ -170,6 +173,7 @@ impl Tree {
                 logical: 0,
                 allocated: 0,
                 modified: 0,
+                created: 0,
                 attributes: 0,
                 flags: NodeFlags::default(),
                 name_len: 0,
@@ -236,6 +240,7 @@ impl Tree {
             logical: node.logical,
             allocated: node.allocated,
             modified: node.modified,
+            created: node.created,
             attributes: node.attributes,
             flags: node.flags,
             name_len,
@@ -441,6 +446,10 @@ impl Tree {
 
     pub fn modified(&self, id: NodeId) -> u64 {
         self.node(id).map_or(0, |n| n.modified)
+    }
+
+    pub fn created(&self, id: NodeId) -> u64 {
+        self.node(id).map_or(0, |n| n.created)
     }
 
     /// The ids of all files, in the order they were added.

@@ -17,6 +17,9 @@ path = "src/main.rs"
 [dependencies]
 hawk-model = { workspace = true }
 hawk-treemap = { workspace = true }
+hawk-scan = { workspace = true }
+hawk-actions = { workspace = true }
+hawk-platform = { workspace = true }
 windows-reactor = { workspace = true }
 windows-canvas = { workspace = true }
 windows-text = { workspace = true }

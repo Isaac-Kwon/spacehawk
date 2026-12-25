@@ -102,6 +102,7 @@ mod tests {
                 logical: size,
                 allocated: size,
                 modified,
+                created: 0,
                 attributes: 0,
             },
         )

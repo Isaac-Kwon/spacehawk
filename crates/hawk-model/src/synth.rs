@@ -54,6 +54,7 @@ pub fn generate(seed: u64, files: u32) -> Tree {
                     logical: 0,
                     allocated: 0,
                     modified: 0,
+                    created: 0,
                     attributes: 0x10,
                 };
                 // Adding fails only when the tree is full.
@@ -88,6 +89,7 @@ pub fn generate(seed: u64, files: u32) -> Tree {
             allocated,
             // Within about ten years after 2016.
             modified: 131_000_000_000_000_000 + rng.below(3_000_000_000_000_000),
+            created: 0,
             attributes: 0x20,
         };
         if tree.add_child(parent, &file).is_err() {

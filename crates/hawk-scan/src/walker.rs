@@ -391,6 +391,7 @@ impl Builder<'_> {
                     logical,
                     allocated,
                     modified: info.modified,
+                    created: info.created,
                     attributes: info.attributes,
                 },
             )?;
